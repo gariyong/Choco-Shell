@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # 개발자 C 통합 테스트: 실제 셸을 임시 HOME에서 실행한다.
 import os, pathlib, subprocess, tempfile, time, re, resource
-BIN = str(pathlib.Path(__file__).resolve().parents[1] / 'minishell')
+BIN = str(pathlib.Path(__file__).resolve().parents[1] / 'chocoShell')
 with tempfile.TemporaryDirectory() as temp:
     root = pathlib.Path(temp)
     env = dict(os.environ, HOME=temp)

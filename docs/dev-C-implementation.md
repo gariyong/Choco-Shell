@@ -14,7 +14,7 @@
 내장 명령어 FD 저장 및 복원, fork/exec/wait 및 백그라운드 제어는 원본 팀원 코드의 기능을 이용한다.
 
 ## 실행
-Linux에서 make CC=gcc, ./minishell, make test, python3 tests/test_c_extended.py 순서로 실행한다. 추가 테스트는 Python 3 및 Linux /proc을 이용한다.
+Linux에서 make CC=gcc, ./chocoShell, make test, python3 tests/test_c_extended.py 순서로 실행한다. 추가 테스트는 Python 3 및 Linux /proc을 이용한다.
 독립 테스트:
 ```sh
 gcc -std=c11 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Iinclude tests/test_c_unit.c src/redirect.c src/pipeline.c src/history.c -o /tmp/test_c_unit

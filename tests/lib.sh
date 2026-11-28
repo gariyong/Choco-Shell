@@ -1,7 +1,7 @@
 #!/bin/sh
 # 테스트 공통 함수. 각 테스트 스크립트가 ". tests/lib.sh"로 불러온다.
 #   check "설명" "쉘에 넣을 입력" "기대 출력"
-SHELL_BIN=${SHELL_BIN:-./minishell}
+SHELL_BIN=${SHELL_BIN:-./chocoShell}
 PASS=0
 FAIL=0
 

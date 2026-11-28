@@ -12,7 +12,7 @@ import tempfile
 import termios
 import time
 
-BIN = str(pathlib.Path(__file__).resolve().parents[1] / 'minishell')
+BIN = str(pathlib.Path(__file__).resolve().parents[1] / 'chocoShell')
 with tempfile.TemporaryDirectory() as root:
     pid, fd = pty.fork()
     if pid == 0:

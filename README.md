@@ -35,9 +35,9 @@ chocoShell:/home/user$ why 137
 ## 빠른 시작
 
 ```sh
-make            # ./minishell 생성 (Solaris 학교 서버에서는 gmake)
-./minishell     # 오른쪽에 파일 탐색 패널이 붙은 화면으로 실행
-./minishell --plain   # 패널 없이 일반 쉘 화면으로 실행
+make            # ./chocoShell 생성 (Solaris 학교 서버에서는 gmake)
+./chocoShell     # 오른쪽에 파일 탐색 패널이 붙은 화면으로 실행
+./chocoShell --plain   # 패널 없이 일반 쉘 화면으로 실행
 make test       # 전체 테스트
 make debug      # 입력할 때마다 파싱 결과(Pipeline 구조체)를 출력하며 실행
 make clean
@@ -129,7 +129,7 @@ make clean
 | `\|` | `ls -l \| grep .c \| wc -l` | 앞 명령의 출력을 다음 명령의 입력으로 |
 | `<` `>` `>>` `2>` | `sort < in.txt > out.txt 2> err.txt` | 입력, 출력(덮어쓰기), 출력(이어 쓰기), 에러 |
 | `&` | `sleep 10 &` | 백그라운드 실행 |
-| `;` `&&` `\|\|` | `make && ./minishell \|\| echo 실패` | 차례로 / 성공하면 / 실패하면 |
+| `;` `&&` `\|\|` | `make && ./chocoShell \|\| echo 실패` | 차례로 / 성공하면 / 실패하면 |
 | `'...'` `"..."` `\` | `echo "$HOME" '$HOME' a\ b` | 큰따옴표만 변수 치환, `\`는 한 글자 그대로 |
 | `$VAR` `$?` `~` | `echo $USER $? ~/src` | 환경 변수, 직전 종료 코드, 홈 디렉터리 |
 | `* ? [..]` | `rm *.o`, `ls file?.txt` | 와일드카드 (일치하는 파일이 없으면 글자 그대로) |
@@ -149,12 +149,12 @@ make clean
 
 ### 파일 탐색 패널
 
-`./minishell`을 터미널에서 실행하면 오른쪽에 현재 디렉터리의 파일 목록이 나타나고, 명령을 실행할 때마다 자동으로 갱신됩니다.
+`./chocoShell`을 터미널에서 실행하면 오른쪽에 현재 디렉터리의 파일 목록이 나타나고, 명령을 실행할 때마다 자동으로 갱신됩니다.
 패널이 켜져 있으면 경로가 패널에 보이므로 프롬프트는 `chocoShell $ `로 짧아집니다.
 
 - `[/]` 디렉터리, `[#]` 문서, `<C>` 소스, `{ }` 설정, `[I]` 이미지, `[Z]` 압축, `[L]` 링크, `[>]` 실행 파일, `[F]` 일반 파일
 - 터미널 폭 60열, 높이 10행 이상에서 켜지고, 조건이 맞지 않으면 일반 쉘 화면으로 동작합니다.
-- `./minishell --plain` 또는 `MINISHELL_PLAIN=1 ./minishell`로 패널 없이 실행합니다. vi, top 같은 전체 화면 프로그램은 이 모드에서 쓰세요.
+- `./chocoShell --plain` 또는 `MINISHELL_PLAIN=1 ./chocoShell`로 패널 없이 실행합니다. vi, top 같은 전체 화면 프로그램은 이 모드에서 쓰세요.
 
 ## 구조
 
@@ -291,9 +291,9 @@ scp -P 22607 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa 
 
 ```sh
 cd ~/Choco-Shell
-gmake clean && gmake      # ./minishell 생성
-./minishell               # 오른쪽 탐색 패널과 함께 실행
-./minishell --plain       # 패널 없이 실행
+gmake clean && gmake      # ./chocoShell 생성
+./chocoShell               # 오른쪽 탐색 패널과 함께 실행
+./chocoShell --plain       # 패널 없이 실행
 ```
 
 리눅스나 WSL에서는 같은 과정을 `make`로 하면 됩니다.
@@ -307,7 +307,7 @@ gmake clean && gmake      # ./minishell 생성
 | `shell.h: No such file or directory` | `include` 폴더를 올리지 않았습니다. 2번을 다시 하세요. |
 | `no matching host key type found` / `Unable to negotiate` | scp에 `-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa`를 붙이거나 pscp를 쓰세요. |
 | `ssh: connect ... port 22: Connection refused` | 포트 옵션이 빠졌습니다. pscp/scp는 대문자 `-P 22607`입니다. |
-| `./minishell: No such file or directory` | 빌드가 실패해서 실행 파일이 없습니다. `gmake` 출력의 첫 번째 error를 확인하세요. |
+| `./chocoShell: No such file or directory` | 빌드가 실패해서 실행 파일이 없습니다. `gmake` 출력의 첫 번째 error를 확인하세요. |
 | 창 크기를 바꾸면 화면이 깨짐 | 최신 코드로 다시 빌드하세요. 그래도 깨지면 `Ctrl+L`로 다시 그리거나 `--plain`으로 실행하세요. |
 
 ## 테스트

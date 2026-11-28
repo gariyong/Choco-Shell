@@ -67,7 +67,7 @@ execute_pipeline(p)
 | 후경 작업 | 바뀌지 않음 | 후경 작업에는 가지 않음 |
 
 전경 작업이 끝나거나 멈추면 쉘이 `tcsetpgrp`로 터미널을 다시 가져온다. 이를 위해 쉘은 `SIGTTOU`, `SIGTTIN`을 무시한다.
-표준 입력이 터미널이 아니면(`printf ... | ./minishell`) 터미널을 넘기지 않는다(`job_control = 0`).
+표준 입력이 터미널이 아니면(`printf ... | ./chocoShell`) 터미널을 넘기지 않는다(`job_control = 0`).
 
 ## B-3. 시그널 처리
 

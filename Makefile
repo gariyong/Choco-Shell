@@ -1,5 +1,5 @@
 # chocoShell Makefile (UNIX/Linux, macOS)
-#   make              빌드 → ./minishell
+#   make              빌드 → ./chocoShell
 #   make run          실행
 #   make debug        파싱 결과를 출력하며 실행 (MINISHELL_DEBUG=1)
 #   make test         파서·자동 완성 단위 테스트 + 쉘 통합 테스트
@@ -18,7 +18,7 @@ CFLAGS  := -Wall -Wextra -g -std=gnu99 -D__EXTENSIONS__ -Iinclude
 else
 CFLAGS  := -Wall -Wextra -g -std=c11 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -Iinclude
 endif
-TARGET  := minishell
+TARGET  := chocoShell
 
 SRCS    := $(wildcard src/*.c)
 OBJS    := $(SRCS:src/%.c=build/%.o)

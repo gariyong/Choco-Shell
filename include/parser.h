@@ -16,9 +16,9 @@ int parse_line(char *line, Pipeline *p);
 /*
  * 명령 목록 (;, &&, ||, & 로 이어 쓴 여러 파이프라인)
  *
- *   "make && ./minishell || echo fail; ls *.txt"
+ *   "make && ./chocoShell || echo fail; ls *.txt"
  *     items[0] = { "make",             RUN_ALWAYS     }
- *     items[1] = { "./minishell",      RUN_IF_SUCCESS }   ← && : 앞 명령이 성공($? == 0)했을 때만
+ *     items[1] = { "./chocoShell",      RUN_IF_SUCCESS }   ← && : 앞 명령이 성공($? == 0)했을 때만
  *     items[2] = { "echo fail",        RUN_IF_FAILURE }   ← || : 앞 명령이 실패했을 때만
  *     items[3] = { "ls *.txt",         RUN_ALWAYS     }   ← ;  : 항상
  *
