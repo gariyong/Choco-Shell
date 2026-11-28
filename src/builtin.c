@@ -55,6 +55,17 @@ static int find_builtin(const char *name)
     return -1;
 }
 
+const char *builtin_name(int i)
+{
+    if (i >= 0 && i < NBUILTINS)
+        return builtins[i].name;
+    if (i == NBUILTINS)
+        return "fg";                       /* fg, bg는 B의 executor가 처리하지만 완성 후보에는 넣는다 */
+    if (i == NBUILTINS + 1)
+        return "bg";
+    return NULL;
+}
+
 int is_builtin(Command *cmd)
 {
     return find_builtin(cmd->argv[0]) >= 0;
