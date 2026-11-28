@@ -9,7 +9,8 @@ echo \$?"                                                          "MiniShell: s
 143"
 check "Ctrl+C(SIGINT)는 조용히"     "sh -c 'kill -INT \$\$'
 echo \$?"                                                          "130"
-check "파이프 중간 단계도 설명"     "sh -c 'kill -KILL \$\$' | cat" "MiniShell: sh: 강제 종료됨 (kill -9 또는 메모리 부족) [SIGKILL] → 종료 코드 137"
+check "파이프 중간 단계도 설명"     "sh -c 'kill -KILL \$\$' | cat" "MiniShell: sh: 강제 종료됨 (kill -9 또는 메모리 부족) [SIGKILL] → 종료 코드 137
+MiniShell: 파이프 결과: 1단계 sh SIGKILL(137) | 2단계 cat 성공(0)"
 check "SIGPIPE는 조용히"            "yes | head -n 1"               "y"
 check "why: 시그널 종료 코드"       "why 139"                       "139 = 128 + 11 → SIGSEGV: 잘못된 메모리 접근"
 check "why: 직전 명령"              "false
