@@ -234,7 +234,7 @@ static void test_positional(void)
 
     printf("[positional] %s\n", line);
     CHECK(parse_line(line, &p) == 0);
-    CHECK(STREQ(p.commands[0].argv[1], "MiniShell"));
+    CHECK(STREQ(p.commands[0].argv[1], "chocoShell"));
     CHECK(STREQ(p.commands[0].argv[2], "[]"));
     free_pipeline(&p);
 }

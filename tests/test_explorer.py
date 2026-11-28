@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as root:
         os.write(fd, b'echo ac\x1b[Db\n')
         assert any(line.rstrip() == b'abc' for line in re.findall(rb'\x1b\[\d+;1H\x1b\[0m(.*?)\x1b\[\d+;66H', last_frame(receive())))
 
-        os.write(fd,b'sleep 10\n');receive(.3);os.write(fd,b'\x03');assert b'MiniShell:' in receive()
+        os.write(fd,b'sleep 10\n');receive(.3);os.write(fd,b'\x03');assert b'chocoShell:' in receive()
         output = command('exit');assert b'\x1b[?1049l' in output
         _, status = os.waitpid(pid,0); pid = 0
         assert os.WIFEXITED(status)

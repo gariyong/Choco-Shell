@@ -1,4 +1,7 @@
+/* Solaris 11.3은 200809L을 모르고 C99에서 #error를 낸다. Solaris는 Makefile의 __EXTENSIONS__로 충분하다. */
+#if !defined(__sun) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "history.h"
 #include "shell.h"
 #include <stdio.h>

@@ -27,7 +27,7 @@
 #define MAX_ARGS     64
 #define MAX_COMMANDS 16
 
-#define SHELL_NAME   "MiniShell"
+#define SHELL_NAME   "chocoShell"
 
 /* 하나의 명령어에 대한 정보 */
 typedef struct {
@@ -57,8 +57,8 @@ extern int g_last_status;
 extern pid_t g_shell_pid;
 
 /* 오류 출력 (F21). main.c에 정의
- *   shell_perror("cd")      → "MiniShell: cd: No such file or directory"  (errno 기반)
- *   shell_error("syntax error near '%s'", tok) → "MiniShell: syntax error near '|'" */
+ *   shell_perror("cd")      → "chocoShell: cd: No such file or directory"  (errno 기반)
+ *   shell_error("syntax error near '%s'", tok) → "chocoShell: syntax error near '|'" */
 void shell_perror(const char *what);
 void shell_error(const char *fmt, ...);
 

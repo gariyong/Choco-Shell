@@ -16,7 +16,7 @@
 | # | 작업 | 기능 ID | 위치 | 상태 |
 |---|---|---|---|---|
 | 1 | 쉘 실행 및 반복 입력 구조 | F02 | `main.c` `main()`, `prompt.c` `read_line()` | 완료 (긴 줄은 버리고 오류 출력) |
-| 2 | 현재 경로를 포함한 프롬프트 `MiniShell:/home/user$ ` | F01 | `prompt.c` `print_prompt()` | 완료 |
+| 2 | 현재 경로를 포함한 프롬프트 `chocoShell:/home/user$ ` | F01 | `prompt.c` `print_prompt()` | 완료 |
 | 3 | 명령어와 인자 분리 | F03 | `parser.c` `tokenize()`, `parse_item()` | 완료 |
 | 4 | 파이프·리다이렉션 연산자 분석 (`|`, `<`, `>`, `>>`, `2>`) | F03 | `parser.c` `parse_pipeline()`, `parse_redir()` | 완료 |
 | 5 | 백그라운드 기호 `&` 분석 | F03 | `parser.c` `parse_line()` | 완료 |
@@ -32,10 +32,10 @@
 ## A-1. 쉘 인터페이스
 
 ```
-MiniShell:/home/user$ pwd
+chocoShell:/home/user$ pwd
 /home/user
-MiniShell:/home/user$ cd /tmp
-MiniShell:/tmp$
+chocoShell:/home/user$ cd /tmp
+chocoShell:/tmp$
 ```
 
 - `getcwd()`로 경로를 얻어 출력하고, 줄바꿈이 없으므로 `fflush(stdout)` 필요.
@@ -78,16 +78,16 @@ ls -l | grep txt > result.txt &
 ## A-5. 완료 기준
 
 ```
-MiniShell:/home/user$ cd /tmp
-MiniShell:/tmp$ pwd
+chocoShell:/home/user$ cd /tmp
+chocoShell:/tmp$ pwd
 /tmp
-MiniShell:/tmp$ export TEST=hello
-MiniShell:/tmp$ env
+chocoShell:/tmp$ export TEST=hello
+chocoShell:/tmp$ env
 ...
 TEST=hello
 ...
-MiniShell:/tmp$ help
-MiniShell:/tmp$ exit
+chocoShell:/tmp$ help
+chocoShell:/tmp$ exit
 ```
 
 위가 동작하고, `ls -l | grep txt > result.txt &` 같은 입력이 위 표대로 `Pipeline`에 담기면 완료.
@@ -166,7 +166,9 @@ sep  → ';' | '&' | '&&' | '||'
 | 줄 처음, `\|` `;` `&` `&&` `\|\|` 다음 | 내장 명령어 + PATH 디렉터리의 실행 파일 |
 | 그 밖 (인자, 리다이렉션 대상) | 현재 디렉터리 또는 입력한 경로(`src/`, `~/`)의 파일 |
 - 후보가 하나면 끝까지 채우고 공백을 붙인다(디렉터리는 `/`를 붙이고 계속 입력)
-- 여러 개면 공통 부분까지 채우고, 더 채울 수 없으면 후보 목록을 보여 준다
+- 여러 개면 공통 부분까지만 채우고, 더 채울 게 없으면 삑 소리만 낸다. Tab을 한 번 더 누르면 후보 목록
+- 후보가 40개보다 많으면 `후보 N개를 모두 볼까요? (y/n)`로 먼저 묻는다. 목록에는 경로 앞부분 없이 이름만, 터미널 폭에 맞춰 열을 나눈다
+- 아무것도 입력하지 않은 빈 단어에서 Tab은 삑 소리만 낸다 (홈 디렉터리 전체가 쏟아지지 않게)
 - 숨김 파일은 `.`을 입력했을 때만, 이름의 공백 등은 `\`로 이스케이프해서 넣는다
 
 **편집 키**: ← → Home End, Backspace Delete, Ctrl+A/E/U/L, ↑ ↓(이번 실행의 입력 기록), Ctrl+D(빈 줄이면 종료)
