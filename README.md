@@ -26,6 +26,8 @@ make clean
 | `src/prompt.c` | 프롬프트 출력 | A |
 | `src/parser.c` | 명령어 분석 | A |
 | `src/builtin.c` | 내장 명령어 | A |
+| `src/lineedit.c` | 줄 편집기 (termios, 방향키, ↑↓ 기록) | A |
+| `src/complete.c` | Tab 자동 완성 후보 (opendir/readdir) | A |
 | `src/executor.c` | 명령어 실행 | B |
 | `src/process.c` | 프로세스 관리 (fork/waitpid는 여기서만) | B |
 | `src/signal_handler.c` | 시그널 처리 | B |
@@ -36,6 +38,7 @@ make clean
 | `include/shell.h` | 공통 구조체 `Command`, `Pipeline` 및 상수 | 공통 |
 | `include/*.h` | 위 소스와 같은 이름의 함수 선언 | 각 담당 |
 | `tests/test_parser.c` | 파싱 테스트 | A |
+| `tests/test_complete.c` | 자동 완성 테스트 | A |
 | `tests/test_process.sh` | 프로세스 테스트 | B |
 | `tests/test_io.sh` | 입출력 테스트 | C |
 | `tests/test_all.sh` | 통합 테스트 | 공통 |

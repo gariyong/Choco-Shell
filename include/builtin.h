@@ -16,4 +16,7 @@ int is_builtin(Command *cmd);
  */
 int execute_builtin(Command *cmd);
 
+/* i번째 내장 명령어 이름 (fg, bg 포함). 범위를 넘으면 NULL. Tab 자동 완성에서 사용 */
+const char *builtin_name(int i);
+
 #endif

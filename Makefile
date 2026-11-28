@@ -2,7 +2,7 @@
 #   make              빌드 → ./minishell
 #   make run          실행
 #   make debug        파싱 결과를 출력하며 실행 (MINISHELL_DEBUG=1)
-#   make test         파서 단위 테스트 + 쉘 통합 테스트
+#   make test         파서·자동 완성 단위 테스트 + 쉘 통합 테스트
 #   make clean        빌드 결과 삭제
 
 CC      ?= gcc
@@ -30,14 +30,18 @@ build:
 build/test_parser: tests/test_parser.c build/parser.o
 	$(CC) $(CFLAGS) -o $@ $^
 
+build/test_complete: tests/test_complete.c build/complete.o
+	$(CC) $(CFLAGS) -o $@ $^
+
 run: $(TARGET)
 	./$(TARGET)
 
 debug: $(TARGET)
 	MINISHELL_DEBUG=1 ./$(TARGET)
 
-test: $(TARGET) build/test_parser
+test: $(TARGET) build/test_parser build/test_complete
 	-./build/test_parser
+	-./build/test_complete
 	-sh tests/test_all.sh
 
 clean:

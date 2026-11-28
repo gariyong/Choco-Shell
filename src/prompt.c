@@ -6,6 +6,7 @@
 
 #include "shell.h"
 #include "prompt.h"
+#include "lineedit.h"
 
 #ifndef PATH_MAX
 #define PATH_MAX 4096
@@ -55,6 +56,11 @@ void prompt_on_sigint(void)
 int read_line(char *buf, size_t size)
 {
     size_t len;
+
+    /* 터미널에서 직접 입력할 때는 줄 편집기(Tab 자동 완성)를 쓰고,
+     * 파이프나 파일로 입력이 들어오면(테스트 스크립트 등) 지금처럼 fgets로 읽는다 */
+    if (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO))
+        return line_edit(buf, size, prompt_buf);
 
     at_prompt = 1;
     char *r = fgets(buf, (int)size, stdin);
