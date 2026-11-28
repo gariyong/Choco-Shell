@@ -157,26 +157,53 @@ static void feed(unsigned char c){
     if(c<32||c==127)return;
     if(c<128){char s[2]={(char)c,0};putglyph(s,1);}else if(c>=0xc2&&c<=0xf4){utf[0]=(char)c;un=1;need=c<0xe0?2:c<0xf0?3:4;}else putglyph("?",1);
 }
-/* 파일명 제어문자/비ASCII는 안전한 ASCII로 표시하여 터미널 명령 삽입과 폭 오류 방지. */
-static void safe_text(const char *s,int width){int i=0;for(;*s&&i<width;s++,i++){unsigned char c=(unsigned char)*s;putchar(c>=32&&c<127?c:'?');}while(i++<width)putchar(' ');}
+/* 오른쪽 패널 전용 글자 단위 줄바꿈. 기존 안전한 ASCII 표시를 유지한다. */
+static size_t safe_slice(const char *s,int width){
+    size_t n=0;
+    while(n<(size_t)width && s[n]){
+        unsigned char c=(unsigned char)s[n++];
+        putchar(c>=32&&c<127?c:'?');
+    }
+    for(int i=(int)n;i<width;i++)putchar(' ');
+    return n;
+}
 static void draw(void){
+    const char *path=cwd[0]?cwd:"(cwd unavailable)";
+    size_t path_len=strlen(path),path_pos=0,entry=0,name_pos=0;
+    /* 제목, 요약, 파일 목록 한 행을 확보한다. */
+    int path_rows=(int)((path_len+(size_t)side-1)/(size_t)side);
+    if(path_rows>rows-3)path_rows=rows-3;
+    int path_more=path_len>(size_t)path_rows*(size_t)side;
     fputs(ESC "[?25l",stdout);
     for(int r=0;r<rows;r++){
         printf(ESC "[%d;1H" ESC "[0m",r+1);
         for(int c=0;c<cols;c++){Cell *v=cell(r,c);if(!v->wide)fputs(v->s[0]?v->s:" ",stdout);}
         printf(ESC "[%d;%dH" ESC "[90m|" ESC "[0m",r+1,cols+1);
-        if(r==0){fputs(ESC "[1;36m",stdout);safe_text(" FILE EXPLORER",side);}
-        else if(r==1){fputs(ESC "[90m",stdout);safe_text(cwd[0]?cwd:"(cwd unavailable)",side);}
-        else if(r==rows-1){char msg[64];snprintf(msg,sizeof msg," %zu entries%s",count,(truncated||count>(size_t)(rows-3))?" (more)":"");fputs(ESC "[90m",stdout);safe_text(msg,side);}
-        else if(list_error&&r==2)safe_text(" Cannot read directory",side);
-        else if((size_t)(r-2)<count){Entry *e=&entries[r-2];printf(ESC "[%dm %s " ESC "[0m",e->color,e->icon);safe_text(e->name,side-5);}
-        else safe_text("",side);
+        if(r==0){fputs(ESC "[1;36m",stdout);safe_slice(" FILE EXPLORER",side);}
+        else if(r<=path_rows){
+            fputs(ESC "[90m",stdout);
+            if(path_more&&r==path_rows){path_pos+=safe_slice(path+path_pos,side-3);fputs("...",stdout);}
+            else path_pos+=safe_slice(path+path_pos,side);
+        }
+        else if(r==rows-1){
+            char msg[64];snprintf(msg,sizeof msg," %zu entries%s",count,(truncated||entry<count)?" (more)":"");
+            fputs(ESC "[90m",stdout);safe_slice(msg,side);
+        }
+        else if(list_error&&r==path_rows+1)safe_slice(" Cannot read directory",side);
+        else if(entry<count){
+            Entry *e=&entries[entry];
+            if(name_pos==0)printf(ESC "[%dm %s " ESC "[0m",e->color,e->icon);
+            else fputs("     ",stdout);
+            name_pos+=safe_slice(e->name+name_pos,side-5);
+            if(!e->name[name_pos]){entry++;name_pos=0;}
+        }
+        else safe_slice("",side);
     }
     printf(ESC "[0m" ESC "[%d;%dH" ESC "[?25h",y+1,x+1);fflush(stdout);
 }
 static int resize_screen(int master,struct winsize ws){
     int nr=ws.ws_row,oc=ws.ws_col; if(nr<6||oc<35)return -1; if(nr>250)nr=250;if(oc>500)oc=500;
-    int ns=oc>=75?oc/3:15;if(ns>42)ns=42;int nc=oc-ns-2;
+    int ns=oc/3;if(ns<14)ns=14;int nc=oc-ns-2;
     Cell *newcells=calloc((size_t)nr*nc,sizeof *newcells);if(!newcells)return -1;
     for(int r=0;r<rows&&r<nr;r++)for(int c=0;c<cols&&c<nc;c++)newcells[(size_t)r*nc+c]=*cell(r,c);
     free(cells);cells=newcells;rows=nr;cols=nc;side=ns;outer_cols=oc;x=clamp(x,cols-1);y=clamp(y,rows-1);wrap_pending=0;word_start=-1;

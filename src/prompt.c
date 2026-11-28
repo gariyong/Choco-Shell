@@ -18,16 +18,10 @@ static volatile size_t       prompt_len;
 static volatile sig_atomic_t at_prompt;   /* fgets로 입력을 기다리는 중이면 1 */
 static volatile sig_atomic_t interrupted; /* 입력 대기 중 Ctrl+C가 눌렸으면 1 */
 
-/* "chocoShell:/home/user$ " (getcwd: lecture3) */
+/* 경로는 탐색 패널에 표시하고 프롬프트는 짧게 유지한다. */
 void print_prompt(void)
 {
-    char cwd[PATH_MAX];
-    int  n;
-
-    if (getcwd(cwd, sizeof(cwd)) != NULL)
-        n = snprintf(prompt_buf, sizeof(prompt_buf), "%s:%s$ ", SHELL_NAME, cwd);
-    else
-        n = snprintf(prompt_buf, sizeof(prompt_buf), "%s$ ", SHELL_NAME); /* 현재 디렉터리가 삭제된 경우 등 */
+    int n = snprintf(prompt_buf, sizeof(prompt_buf), "Choco-Shell $ ");
     if (n < 0)
         n = 0;
     prompt_len = (size_t)n < sizeof(prompt_buf) ? (size_t)n : sizeof(prompt_buf) - 1;
