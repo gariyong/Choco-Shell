@@ -36,6 +36,7 @@ typedef struct {
     size_t      len;    /* 글자 바이트 수 */
     size_t      pos;    /* 커서 위치 (바이트) */
     const char *prompt;
+    int         crow;   /* 커서가 프롬프트 첫 줄에서 몇 줄 아래에 있는지 (줄이 화면 폭을 넘어 접힌 경우) */
 } Edit;
 
 static int read_byte(unsigned char *c);
@@ -94,30 +95,97 @@ static int text_width(const char *s, size_t n)
     return w;
 }
 
+static int term_cols(void)
+{
+    struct winsize ws;
+
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
+        return ws.ws_col;
+    return 80;
+}
+
+/* "\x1b[<n><final>" 출력 (snprintf 없이 숫자를 만든다: 시그널 핸들러에서도 불림) */
+static void out_csi(int n, char final)
+{
+    char seq[16];
+    int  k = (int)sizeof(seq);
+
+    seq[--k] = final;
+    do
+        seq[--k] = (char)('0' + n % 10);
+    while ((n /= 10) > 0 && k > 2);
+    seq[--k] = '[';
+    seq[--k] = '\x1b';
+    out(seq + k, sizeof(seq) - (size_t)k);
+}
+
+/* 프롬프트 + buf[0..upto]를 폭 cols인 화면에 찍었을 때 끝나는 위치 (터미널처럼 넓은 글자는 통째로 다음 줄로) */
+static void locate(const Edit *e, size_t upto, int cols, int *row, int *col)
+{
+    const char *parts[2] = { e->prompt, e->buf };
+    size_t      lens[2] = { strlen(e->prompt), upto };
+    int         r = 0, c = 0;
+
+    for (int p = 0; p < 2; p++)
+        for (size_t i = 0; i < lens[p];) {
+            size_t b;
+            int    w = char_width((const unsigned char *)parts[p] + i, &b);
+            if (c + w > cols) {
+                r++;
+                c = 0;
+            }
+            c += w;
+            i += b;
+        }
+    *row = r;
+    *col = c;
+}
+
 /*
- * 줄 전체를 다시 그린다: 줄 처음으로 → 프롬프트 + 내용 → 남은 부분 지우기 → 커서 위치로
+ * 줄 전체를 다시 그린다. 프롬프트와 입력이 화면 폭을 넘으면 여러 줄로 접히므로
+ *   지난번 커서 줄에서 첫 줄로 올라감 → 프롬프트 + 내용 → 화면 끝까지 지우기 → 커서 위치로
+ * 폭은 매번 TIOCGWINSZ로 다시 읽으므로 창 크기가 바뀌어도 맞는다.
  * B의 SIGCHLD 핸들러(백그라운드 완료 알림)에서도 불리므로 write()와 직접 만든 숫자 변환만 쓴다.
  * (snprintf, printf는 시그널 핸들러에서 쓰면 안 되는 함수다: lecture8)
  */
 static void refresh(Edit *e)
 {
-    char seq[16];
-    int  back = text_width(e->buf + e->pos, e->len - e->pos);
-    int  k = (int)sizeof(seq);
+    int cols = term_cols();
+    int erow, ecol, prow, pcol;
 
+    locate(e, e->len, cols, &erow, &ecol);
+    locate(e, e->pos, cols, &prow, &pcol);
+    if (pcol >= cols) {                            /* 줄 끝에 딱 맞으면 커서는 다음 줄 처음 */
+        prow++;
+        pcol = 0;
+    }
+
+    if (e->crow > 0)
+        out_csi(e->crow, 'A');
     outs("\r");
     outs(e->prompt);
     out(e->buf, e->len);
-    outs("\x1b[K");
-    if (back > 0) {                                /* "\x1b[<back>D" : 커서를 back칸 왼쪽으로 */
-        seq[--k] = 'D';
-        do
-            seq[--k] = (char)('0' + back % 10);
-        while ((back /= 10) > 0 && k > 2);
-        seq[--k] = '[';
-        seq[--k] = '\x1b';
-        out(seq + k, sizeof(seq) - (size_t)k);
+    if (ecol >= cols) {                            /* 마지막 칸까지 찼으면 직접 다음 줄로 내려간다 */
+        outs("\r\n");
+        erow++;
     }
+    outs("\x1b[J");                                /* 예전에 더 길었던 내용이 남지 않게 아래를 모두 지운다 */
+    if (erow > prow)
+        out_csi(erow - prow, 'A');
+    outs("\r");
+    if (pcol > 0)
+        out_csi(pcol, 'C');
+    e->crow = prow;
+}
+
+/* 입력 줄 아래에 무언가(후보 목록, 줄바꿈)를 출력하기 전에 커서를 입력 끝으로 옮긴다 */
+static void move_to_end(Edit *e)
+{
+    size_t pos = e->pos;
+
+    e->pos = e->len;
+    refresh(e);
+    e->pos = pos;
 }
 
 /* 백그라운드 작업 완료 알림(B) 뒤에 프롬프트와 입력 중이던 글자를 다시 그린다 */
@@ -125,8 +193,10 @@ static Edit *volatile cur_edit;
 
 static void redraw_hook(void)
 {
-    if (cur_edit)
+    if (cur_edit) {
+        cur_edit->crow = 0;                        /* 알림 문구 뒤 새 줄에서 다시 그린다 */
         refresh(cur_edit);
+    }
 }
 
 /* ---------- 편집 동작 ---------- */
@@ -191,15 +261,6 @@ static const char *display_name(const char *s)
     while (p > s && p[-1] != '/')
         p--;
     return p;
-}
-
-static int term_cols(void)
-{
-    struct winsize ws;
-
-    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
-        return ws.ws_col;
-    return 80;
 }
 
 /* 후보를 여러 줄에 나눠 출력한다 (ls처럼 열 맞춤) */
@@ -272,6 +333,8 @@ static int complete(Edit *e, int again)
     changed = !(e->pos - start == strlen(before) && strncmp(e->buf + start, before, e->pos - start) == 0);
 
     if (!changed && n > 1) {
+        if (again)
+            move_to_end(e);
         if (!again) {
             outs("\a");                            /* 더 채울 게 없음: 한 번 더 누르면 목록 */
         } else if (n > TAB_ASK) {
@@ -289,6 +352,8 @@ static int complete(Edit *e, int again)
         } else {
             show_candidates(c, n);
         }
+        if (again)
+            e->crow = 0;                           /* 목록 아래 새 줄에서 다시 그린다 */
     }
     complete_free(c, n);
     refresh(e);
@@ -310,6 +375,15 @@ static void hist_add(const char *line)
 
 /* ---------- 키 읽기 ---------- */
 
+static volatile sig_atomic_t resized;            /* 입력 중에 창 크기가 바뀜 (SIGWINCH) */
+
+static void on_winch(int sig)
+{
+    (void)sig;
+    resized = 1;
+}
+
+/* 반환값: 1 = 글자 하나, 0 = EOF, -1 = 오류, -2 = 창 크기가 바뀌어 다시 그려야 함 */
 static int read_byte(unsigned char *c)
 {
     for (;;) {
@@ -320,6 +394,8 @@ static int read_byte(unsigned char *c)
             return 0;                              /* EOF (터미널이 닫힘) */
         if (errno != EINTR)
             return -1;
+        if (resized)
+            return -2;
     }
 }
 
@@ -353,7 +429,7 @@ static int read_escape(void)
 int line_edit(char *buf, size_t size, const char *prompt)
 {
     struct termios orig, raw;
-    Edit           e = { buf, size, 0, 0, prompt };
+    Edit           e = { buf, size, 0, 0, prompt, 0 };
     int            hidx = hist_n;                  /* ↑ ↓ 로 보고 있는 기록 위치 */
     char           saved[MAX_LINE] = "";           /* ↑ 누르기 전에 쓰던 줄 */
     int            result = 0;
@@ -373,6 +449,14 @@ int line_edit(char *buf, size_t size, const char *prompt)
      * 키를 처리하는 동안에는 SIGCHLD를 막고, 키를 기다리는(read) 동안에만 허용한다.
      * 그래야 B의 완료 알림 핸들러가 refresh()를 부를 때 편집 중인 버퍼가 반쯤 바뀐 상태가 아니다.
      */
+    /* 창 크기가 바뀌면(SIGWINCH) read()를 깨워 새 폭으로 다시 그린다. SA_RESTART를 넣지 않아야 read()가 깨어난다 */
+    struct sigaction winch, old_winch;
+    memset(&winch, 0, sizeof(winch));
+    winch.sa_handler = on_winch;
+    sigemptyset(&winch.sa_mask);
+    sigaction(SIGWINCH, &winch, &old_winch);
+    resized = 0;
+
     sigset_t old;
     block_sigchld(&old);
     cur_edit = &e;
@@ -388,6 +472,11 @@ int line_edit(char *buf, size_t size, const char *prompt)
         int r = read_byte(&c);
         block_sigchld(NULL);
 
+        if (r == -2) {                             /* 창 크기 변경: 지금 폭에 맞춰 다시 그린다 */
+            resized = 0;
+            refresh(&e);
+            continue;
+        }
         if (r <= 0) {
             result = -1;
             break;
@@ -396,11 +485,14 @@ int line_edit(char *buf, size_t size, const char *prompt)
         last_tab = 0;
 
         if (c == '\r' || c == '\n') {              /* Enter */
+            move_to_end(&e);
             outs("\n");
             hist_add(buf);
             break;
         } else if (c == KEY_CTRL('c')) {           /* 입력 취소 */
+            move_to_end(&e);
             outs("^C\n");
+            e.crow = 0;
             g_last_status = 130;
             e.len = e.pos = 0;
             buf[0] = '\0';
@@ -429,6 +521,7 @@ int line_edit(char *buf, size_t size, const char *prompt)
             refresh(&e);
         } else if (c == KEY_CTRL('l')) {           /* 화면 지우기 */
             outs("\x1b[H\x1b[2J");
+            e.crow = 0;
             refresh(&e);
         } else if (c == 27) {                      /* ESC: 방향키 등 */
             switch (read_escape()) {
@@ -471,6 +564,7 @@ int line_edit(char *buf, size_t size, const char *prompt)
     jobs_notify_hook = NULL;
     cur_edit = NULL;
     sigprocmask(SIG_SETMASK, &old, NULL);          /* 원래 시그널 마스크로 */
+    sigaction(SIGWINCH, &old_winch, NULL);
     tcsetattr(STDIN_FILENO, TCSANOW, &orig);       /* 원래 터미널 설정으로 복원 */
     return result;
 }
