@@ -1,97 +1,82 @@
+/* executor.c - 명령어 실행 [B] (F06~F08) */
 #include <stdio.h>
-#include <string.h>
 #include <unistd.h>
+#include <sys/types.h>
+
 #include "shell.h"
+#include "executor.h"
 #include "process.h"
+#include "builtin.h"
+#include "redirect.h"
+#include "pipeline.h"
 #include "signal_handler.h"
 #include "jobs.h"
 
-// jobs 목록에 보여줄 명령어 문자열을 argv로 다시 만든다.
-static void join_cmd(Pipeline *p, char *buf, size_t size)
+/* 단독 내장 명령어를 쉘에서 실행한다. 리다이렉션이 있으면(pwd > out.txt) 표준 입출력을 저장했다가 되돌린다. */
+static int run_builtin_here(Command *cmd)
 {
-    size_t len = 0;
+    int saved[3];
+    int status;
 
-    buf[0] = '\0';
-    for (int i = 0; i < p->command_count; i++)
-        for (int j = 0; p->commands[i].argv[j]; j++) {
-            if (len >= size)
-                return;
-            len += snprintf(buf + len, size - len, "%s%s",
-                            j ? " " : (i ? " | " : ""), p->commands[i].argv[j]);
+    if (!cmd->input_file && !cmd->output_file && !cmd->error_file)
+        return execute_builtin(cmd);
+
+    fflush(stdout);
+    for (int fd = 0; fd < 3; fd++)
+        if ((saved[fd] = dup(fd)) < 0) {
+            shell_perror("dup");
+            while (fd-- > 0)
+                close(saved[fd]);
+            return 1;
         }
+    status = apply_redirection(cmd) < 0 ? 1 : execute_builtin(cmd);
+    fflush(stdout);
+    fflush(stderr);
+    for (int fd = 0; fd < 3; fd++) {
+        dup2(saved[fd], fd);
+        close(saved[fd]);
+    }
+    return status;
 }
 
 int execute_pipeline(Pipeline *p)
 {
-    int pipes[MAX_COMMANDS][2];
-    pid_t pids[MAX_COMMANDS];
-    pid_t pgid = 0;
-    int n = p->command_count;
-    int n_pipes = n - 1;
+    int      pipes[MAX_COMMANDS - 1][2];
+    pid_t    pids[MAX_COMMANDS];
+    pid_t    pgid = 0;
+    int      n = 0;
     sigset_t old;
-    Command *first = &p->commands[0];
 
-    if (n <= 0)
-        return 0;
-    for (int i = 0; i < n; i++)
-        if (p->commands[i].argv[0] == NULL) {
-            fprintf(stderr, "minishell: syntax error\n");
-            return -1;
-        }
+    /* 단독 내장 명령어: fork 없이 쉘에서 직접 실행 (cd, export가 쉘 상태를 바꿔야 하므로) */
+    if (p->command_count == 1 && !p->background && is_builtin(&p->commands[0]))
+        return run_builtin_here(&p->commands[0]);
 
-    // 쉘 상태를 바꾸는 내장 명령어(cd 등)는 단독 실행일 때 부모에서 직접 수행한다.
-    if (n == 1 && !p->background && !first->input_file && !first->output_file && !first->error_file) {
-        if (strcmp(first->argv[0], "jobs") == 0) {
-            print_jobs();
-            return 0;
-        }
-        int r = execute_builtin(first);
-        if (r != -1)
-            return r;
-    }
+    if (setup_pipes(p, pipes) < 0)   /* [C] fork 이전 */
+        return 1;
 
-    if (n_pipes > 0 && setup_pipes(p, pipes) < 0)
-        return -1;
-
-    fflush(NULL); // 자식에게 출력 버퍼가 복사되어 두 번 출력되는 것을 막는다.
-    block_sigchld(&old); // add_job 전에 작업이 끝나 회수를 놓치지 않도록 막아 둔다.
-    for (int i = 0; i < n; i++) {
-        pids[i] = fork();
-        if (pids[i] < 0) {
-            perror("minishell: fork");
-            n = i;
+    fflush(NULL);          /* 출력 버퍼가 자식에게 복사되어 두 번 출력되는 것을 막는다 */
+    block_sigchld(&old);   /* add_job 전에 작업이 끝나 회수를 놓치지 않게 한다 */
+    for (; n < p->command_count; n++) {
+        pids[n] = spawn_command(p, pipes, n, pgid);
+        if (pids[n] < 0)
             break;
-        }
-        if (pids[i] == 0) {
-            // 후경 작업은 별도 프로세스 그룹에 두어 터미널의 Ctrl+C가 닿지 않게 한다.
-            if (p->background)
-                setpgid(0, pgid);
-            sigprocmask(SIG_SETMASK, &old, NULL);
-            signal(SIGINT, SIG_DFL);
-            run_child(p, i, pipes, n_pipes);
-        }
-        if (p->background) {
-            if (pgid == 0)
-                pgid = pids[i];
-            setpgid(pids[i], pgid); // 자식과 부모 중 먼저 실행되는 쪽이 그룹을 정한다.
-        }
+        if (p->background && pgid == 0)
+            pgid = pids[n];
     }
-    if (n_pipes > 0)
-        close_pipes(pipes, n_pipes);
+    close_pipes(pipes, p->command_count);   /* [C] */
 
     if (p->background && n > 0) {
-        char cmd[MAX_LINE];
-        join_cmd(p, cmd, sizeof cmd);
-        int id = add_job(pgid, cmd);
+        int id = add_job(pgid, p);
         sigprocmask(SIG_SETMASK, &old, NULL);
         if (id > 0) {
             printf("[%d] %d\n", id, (int)pgid);
             return 0;
         }
-        // shortcut: 작업 목록이 가득 차면 전경처럼 기다린다(Ctrl+C는 닿지 않음), 필요하면 MAX_JOBS를 늘린다.
-        fprintf(stderr, "minishell: 작업 목록이 가득 차서 끝날 때까지 기다립니다\n");
-        return wait_foreground(pids, n);
+        /* shortcut: 작업 목록이 가득 차면 끝날 때까지 기다린다(Ctrl+C는 닿지 않음), 필요하면 MAX_JOBS를 늘린다 */
+        shell_error("too many jobs (max %d), waiting", MAX_JOBS);
+    } else {
+        sigprocmask(SIG_SETMASK, &old, NULL);
     }
-    sigprocmask(SIG_SETMASK, &old, NULL);
-    return wait_foreground(pids, n);
+    int status = wait_children(pids, n);   /* fork가 중간에 실패해도 이미 만든 자식은 회수 */
+    return n < p->command_count ? 1 : status;
 }

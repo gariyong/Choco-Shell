@@ -1,44 +1,51 @@
 #!/bin/sh
-# 개발자 B 기능 테스트: 외부 명령어, 전경/후경 실행, jobs, 좀비 방지, Ctrl+C
-# 사용법: sh tests/test_process.sh [쉘 실행 파일]   (기본값 tests/minishell_b)
-BIN=${1:-tests/minishell_b}
-pass=0
-fail=0
-ok() { echo "통과: $1"; pass=$((pass + 1)); }
-ng() { echo "실패: $1"; echo "$2" | sed 's/^/    | /'; fail=$((fail + 1)); }
-now() { date +%s%N; }
+# test_process.sh - 프로세스 테스트 [B]   (make 후 프로젝트 최상위에서: sh tests/test_process.sh)
+# 백그라운드(&)와 파이프(|) 항목은 A의 파서가 연산자를 인식해야 통과한다.
+. tests/lib.sh
 
-# 1. 외부 명령어 실행 (F06)
-out=$(printf 'ls -l /\n' | "$BIN" 2>&1)
-echo "$out" | grep -q 'usr' && ok "외부 명령어 실행 (ls -l /)" || ng "외부 명령어 실행" "$out"
+# 출력이 정확히 정해지지 않는 항목(시간, pid)용: result "설명" 조건결과(0/1) "실제 출력"
+result() {
+    if [ "$2" -eq 0 ]; then
+        PASS=$((PASS + 1))
+        echo "  ok    $1"
+    else
+        FAIL=$((FAIL + 1))
+        echo "  FAIL  $1"
+        echo "        actual:   $(printf '%s' "$3" | tr '\n' '|')"
+    fi
+}
+now_ms() { echo $(($(date +%s%N) / 1000000)); }
 
-# 2. 없는 명령어는 오류를 내고 쉘은 계속 실행
-out=$(printf 'invalidcommand\necho alive\n' | "$BIN" 2>&1)
-echo "$out" | grep -q 'invalidcommand: command not found' && echo "$out" | grep -q '\$ alive' \
-    && ok "없는 명령어 오류 후 쉘 유지" || ng "없는 명령어 오류 후 쉘 유지" "$out"
+echo "[process]"
+check "외부 명령 실행 (F06)"      "echo hello"                 "hello"
+check "인자 전달 (F06)"           "printf %s-%s a b"           "a-b"
+check "없는 명령 (F21)"           "no_such_cmd_xyz
+echo after"                                                    "MiniShell: no_such_cmd_xyz: No such file or directory
+after"
 
-# 3. 전경 실행은 끝날 때까지 기다림 (F07)
-t0=$(now)
-out=$(printf 'sleep 1\necho after\n' | "$BIN" 2>&1)
-ms=$((($(now) - t0) / 1000000))
-[ "$ms" -ge 1000 ] && echo "$out" | grep -q 'after' && ok "전경 실행 대기 (${ms}ms)" || ng "전경 실행 대기 (${ms}ms)" "$out"
+t0=$(now_ms)
+out=$(printf 'sleep 1\necho done\n' | "$SHELL_BIN" 2>&1)
+ms=$(($(now_ms) - t0))
+[ "$ms" -ge 1000 ] && [ "$out" = "done" ]
+result "전경 실행 후 대기 (F07, ${ms}ms)" $? "$out"
 
-# 4. 후경 실행은 바로 다음 입력을 받음 + PID 출력 + jobs (F08, F11)
-# $(...)는 출력을 물려받은 후경 sleep이 끝날 때까지 기다리므로 시간은 /dev/null로 따로 잰다.
-t0=$(now)
-printf 'sleep 2 &\njobs\n' | "$BIN" > /dev/null 2>&1
-ms=$((($(now) - t0) / 1000000))
-out=$(printf 'sleep 2 &\njobs\n' | "$BIN" 2>&1)
-[ "$ms" -lt 1000 ] && echo "$out" | grep -Eq '\[1\] [0-9]+' && echo "$out" | grep -q '\[1\] Running  sleep 2' \
-    && ok "후경 실행 즉시 반환 + jobs 표시 (${ms}ms)" || ng "후경 실행 즉시 반환 + jobs 표시 (${ms}ms)" "$out"
+# $(...)는 출력을 물려받은 백그라운드 sleep이 끝날 때까지 기다리므로 시간은 /dev/null로 따로 잰다.
+t0=$(now_ms)
+printf 'sleep 2 &\n' | "$SHELL_BIN" > /dev/null 2>&1
+ms=$(($(now_ms) - t0))
+[ "$ms" -lt 1000 ]
+result "백그라운드 실행 즉시 반환 (F08, ${ms}ms)" $? ""
 
-# 5. 끝난 후경 작업(파이프 포함)은 Done 출력 후 jobs에서 사라짐 (F10, F11)
-out=$(printf 'sleep 0.2 | sleep 0.3 &\nsleep 1\njobs\n' | "$BIN" 2>&1)
-echo "$out" | grep -q '\[1\] Done  sleep 0.2 | sleep 0.3' && ! echo "$out" | grep -q 'Running' \
-    && ok "끝난 후경 작업 회수 및 jobs에서 제거" || ng "끝난 후경 작업 회수 및 jobs에서 제거" "$out"
+out=$(printf 'sleep 0.5 &\njobs\n' | "$SHELL_BIN" 2>&1)
+echo "$out" | grep -Eq '^\[1\] [0-9]+$' && echo "$out" | grep -q '^\[1\] Running  sleep 0.5$'
+result "작업 번호·PID 출력과 jobs (F08, F11)" $? "$out"
 
-# 6. 터미널(pty)에서: 전경 실행 중 좀비 없음(SIGCHLD), Ctrl+C는 전경만 종료 (F09, F10)
-py_out=$(python3 -I - "$BIN" 2>&1 <<'EOF'
+out=$(printf 'sleep 0.2 | sleep 0.3 &\nsleep 1\njobs\n' | "$SHELL_BIN" 2>&1)
+echo "$out" | grep -q '^\[1\] Done  sleep 0.2 | sleep 0.3$' && ! echo "$out" | grep -q 'Running'
+result "끝난 작업 Done 출력 후 jobs에서 제거 (F10, F11)" $? "$out"
+
+# 터미널(pty)에서 Ctrl+C와 좀비를 확인한다
+py_out=$(python3 -I - "$SHELL_BIN" 2>&1 <<'EOF'
 import os, pty, re, select, signal, sys, time
 
 pid, fd = pty.fork()
@@ -56,8 +63,7 @@ def read_for(sec):
     return buf.decode(errors='replace')
 
 def children_of(ppid):
-    # (상태, 명령줄) 목록
-    found = []
+    found = []   # (상태, 명령줄)
     for p in filter(str.isdigit, os.listdir('/proc')):
         try:
             fields = open(f'/proc/{p}/stat').read().rsplit(')', 1)[1].split()
@@ -77,28 +83,28 @@ os.write(fd, b'\x03'); out += read_for(0.5)
 left = [c[1] for c in children_of(pid)]
 os.write(fd, b'jobs\n'); out += read_for(0.5)
 alive = os.waitpid(pid, os.WNOHANG) == (0, 0)
+
 m = re.search(r'\[1\] (\d+)', out)
 if m:
     os.killpg(int(m.group(1)), signal.SIGKILL)
 os.write(fd, b'exit\n'); read_for(0.3)
+os.kill(pid, signal.SIGKILL)
 os.waitpid(pid, 0)
 
-ok = True
-def check(name, cond):
-    global ok
-    print(('통과: ' if cond else '실패: ') + name)
-    ok = ok and cond
-check('전경 실행 중에도 끝난 후경 작업 즉시 회수 (좀비 없음)', not zombies)
-check('Ctrl+C 후 쉘 유지', alive)
-check('Ctrl+C는 전경 sleep만 종료, 후경 작업은 유지',
-      'sleep 50' not in left and 'sleep 100' in left and 'Running  sleep 100' in out)
-if not ok:
-    print('    | ' + out.replace('\n', '\n    | '))
+def report(name, ok):
+    print(('ok ' if ok else 'FAIL ') + name)
+report('전경 실행 중에도 끝난 백그라운드 작업 즉시 회수, 좀비 없음 (F10)', not zombies)
+report('Ctrl+C 후 쉘 유지 (F09)', alive)
+report('Ctrl+C는 전경 명령만 종료, 백그라운드 작업은 유지 (F09)',
+       'sleep 50' not in left and 'sleep 100' in left and 'Running  sleep 100' in out)
+print('OUT ' + out.replace('\r', '').replace('\n', '|'))
 EOF
 )
-echo "$py_out"
-pass=$((pass + $(echo "$py_out" | grep -c '^통과')))
-fail=$((fail + $(echo "$py_out" | grep -c '^실패')))
+py_detail=$(echo "$py_out" | sed -n 's/^OUT //p')
+for line in $(echo "$py_out" | grep -nE '^(ok|FAIL) ' | cut -d: -f1); do
+    l=$(echo "$py_out" | sed -n "${line}p")
+    [ "${l%% *}" = ok ]
+    result "${l#* }" $? "$py_detail"
+done
 
-echo "결과: 통과 $pass, 실패 $fail"
-[ "$fail" -eq 0 ]
+finish "process"
