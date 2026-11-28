@@ -41,8 +41,8 @@ echo "$out" | grep -Eq '^\[1\] [0-9]+$' && echo "$out" | grep -q '^\[1\] Running
 result "작업 번호·PID 출력과 jobs (F08, F11)" $? "$out"
 
 out=$(printf 'sleep 0.2 | sleep 0.3 &\nsleep 1\njobs\n' | "$SHELL_BIN" 2>&1)
-echo "$out" | grep -q '^\[1\] Done  sleep 0.2 | sleep 0.3$' && ! echo "$out" | grep -q 'Running'
-result "끝난 작업 Done 출력 후 jobs에서 제거 (F10, F11)" $? "$out"
+echo "$out" | grep -q '^\[1\] 완료  sleep 0.2 | sleep 0.3  (' && ! echo "$out" | grep -q 'Running'
+result "끝난 작업 완료 알림 후 jobs에서 제거 (F10, F11)" $? "$out"
 
 # 터미널(pty)에서 Ctrl+C와 좀비를 확인한다
 py_out=$(python3 -I - "$SHELL_BIN" 2>&1 <<'EOF'

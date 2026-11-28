@@ -19,13 +19,14 @@ static void on_sigint(int sig)
     prompt_on_sigint();   /* [A] 줄 바꿈, 입력 대기 중이면 프롬프트 다시 출력 */
 }
 
-/* 끝난 백그라운드 작업을 바로 회수해 좀비 프로세스가 남지 않게 한다. */
+/* 끝난 백그라운드 작업을 바로 회수해 좀비 프로세스가 남지 않게 하고, 끝났다고 바로 알린다. */
 static void on_sigchld(int sig)
 {
     int saved = errno;
 
     (void)sig;
     check_jobs();
+    notify_jobs();
     errno = saved;
 }
 
