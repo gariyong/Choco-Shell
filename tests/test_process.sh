@@ -20,7 +20,7 @@ echo "[process]"
 check "외부 명령 실행 (F06)"      "echo hello"                 "hello"
 check "인자 전달 (F06)"           "printf %s-%s a b"           "a-b"
 check "없는 명령 (F21)"           "no_such_cmd_xyz
-echo after"                                                    "MiniShell: no_such_cmd_xyz: No such file or directory
+echo after"                                                    "chocoShell: no_such_cmd_xyz: No such file or directory
 after"
 
 t0=$(now_ms)

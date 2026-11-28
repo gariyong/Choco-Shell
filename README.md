@@ -1,4 +1,4 @@
-# Choco Shell (MiniShell)
+# Choco Shell (chocoShell)
 
 유닉스 쉘의 주요 기능을 C로 직접 구현하는 3인 팀 프로젝트입니다.
 

@@ -19,7 +19,7 @@ cat /tmp/minishell_t.txt"                                      "a
 b
 c"
 check "문법 오류 후 계속 (F21)"   "ls |
-echo ok"                                                       "MiniShell: syntax error near unexpected token 'newline'
+echo ok"                                                       "chocoShell: syntax error near unexpected token 'newline'
 ok"
 rm -f /tmp/minishell_t.txt
 

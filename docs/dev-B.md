@@ -53,7 +53,7 @@ execute_pipeline(p)
 ```
 
 자식 프로세스 안의 순서: `setpgid` → (전경이면) `tcsetpgrp` → `reset_signals` → `connect_pipes` [C] → `apply_redirection` [C] → 내장 명령어면 실행 후 `_exit`, 아니면 `execvp`.
-`execvp`가 실패하면 `MiniShell: 명령: No such file or directory`를 출력하고 127로 끝낸다.
+`execvp`가 실패하면 `chocoShell: 명령: No such file or directory`를 출력하고 127로 끝낸다.
 자식은 `exit()` 대신 `_exit()`로 끝낸다. `exit()`를 쓰면 쉘의 `atexit(save_history)`가 자식에서도 실행되기 때문이다.
 
 ## B-2. 프로세스 그룹과 터미널
@@ -87,20 +87,20 @@ execute_pipeline(p)
 ## B-4. 작업 목록 (jobs, fg, bg)
 
 ```
-MiniShell$ sleep 100 &
+chocoShell$ sleep 100 &
 [1] 1523
-MiniShell$ sleep 50
+chocoShell$ sleep 50
 ^Z
 [2] Stopped  sleep 50
-MiniShell$ jobs
+chocoShell$ jobs
 [1] Running  sleep 100
 [2] Stopped  sleep 50
-MiniShell$ bg
+chocoShell$ bg
 [2] sleep 50 &
-MiniShell$ fg %1
+chocoShell$ fg %1
 sleep 100
 ^C
-MiniShell$
+chocoShell$
 ```
 
 | 명령 | 동작 | 사용 함수 |
@@ -122,9 +122,9 @@ MiniShell$
 **bash의 불편:** 백그라운드 작업이 끝나도 Enter를 쳐야 알려 준다 (`set -b`를 켜야 바로 알림).
 
 ```
-MiniShell$ sleep 5 &
+chocoShell$ sleep 5 &
 [1] 1523
-MiniShell$                         ← 아무것도 누르지 않아도 5초 뒤
+chocoShell$                         ← 아무것도 누르지 않아도 5초 뒤
 [1] 완료  sleep 5  (5.0초)
 [2] 실패(종료 코드 3)  grep x a.txt  (0.1초)
 [3] 종료됨: 잘못된 메모리 접근 [SIGSEGV]  ./crash  (1.2초)
@@ -140,13 +140,13 @@ MiniShell$                         ← 아무것도 누르지 않아도 5초 뒤
 **bash의 불편:** 실행 중인 백그라운드 작업이 있어도 `exit`하면 경고 없이 끝난다 (멈춘 작업만 한 번 경고).
 
 ```
-MiniShell$ sleep 100 &
+chocoShell$ sleep 100 &
 [1] 1523
-MiniShell$ exit
-MiniShell: 아직 끝나지 않은 작업이 1개 있습니다.
+chocoShell$ exit
+chocoShell: 아직 끝나지 않은 작업이 1개 있습니다.
 [1] Running  sleep 100
 그래도 종료하려면 한 번 더 exit를 입력하거나 Ctrl+D를 누르세요. (남은 작업은 SIGHUP으로 종료됩니다)
-MiniShell$ exit
+chocoShell$ exit
 ```
 
 - `jobs_confirm_exit()`: 남은 작업이 있으면 처음에는 목록을 보여 주고 막는다. 바로 다음에 다시 부르면 남은 작업의 프로세스 그룹에 `SIGHUP`을 보내고 종료를 허락한다. 멈춘 작업은 `SIGCONT`로 깨워야 `SIGHUP`을 처리하므로 함께 보낸다.
@@ -160,9 +160,9 @@ MiniShell$ exit
 **bash의 불편:** 파이프의 `$?`는 마지막 명령의 결과뿐이라, 중간 명령이 실패해도 모르고 넘어가기 쉽다 (`PIPESTATUS`를 따로 봐야 함).
 
 ```
-MiniShell$ cat no.txt | sort
+chocoShell$ cat no.txt | sort
 cat: no.txt: No such file or directory
-MiniShell: 파이프 결과: 1단계 cat 실패(1) | 2단계 sort 성공(0)
+chocoShell: 파이프 결과: 1단계 cat 실패(1) | 2단계 sort 성공(0)
 ```
 
 - `wait_children()`이 파이프 단계마다 `waitpid` 상태값을 `raw[i]`로 돌려준다. `explain_pipeline()`은 **마지막이 아닌 단계**가 실패했을 때만 전 단계 결과를 한 줄로 출력한다.
@@ -174,11 +174,11 @@ MiniShell: 파이프 결과: 1단계 cat 실패(1) | 2단계 sort 성공(0)
 **bash의 불편:** 종료 코드 `137`, `139`, `143`의 뜻을 외우고 있어야 안다.
 
 ```
-MiniShell$ ./crash
-MiniShell: ./crash: 잘못된 메모리 접근 [SIGSEGV] → 종료 코드 139
-MiniShell$ why
+chocoShell$ ./crash
+chocoShell: ./crash: 잘못된 메모리 접근 [SIGSEGV] → 종료 코드 139
+chocoShell$ why
 139 = 128 + 11 → SIGSEGV: 잘못된 메모리 접근
-MiniShell$ why 127
+chocoShell$ why 127
 127: 명령을 찾을 수 없음 (이름 오타이거나 PATH에 없음)
 ```
 
@@ -226,14 +226,14 @@ pty(가상 터미널)로 실제 키 입력(Ctrl+C `\x03`, Ctrl+Z `\x1a`, Ctrl+D 
 ## 완료 기준
 
 ```
-MiniShell$ ls -l                 # 파일 목록 출력
-MiniShell$ sleep 100             # Ctrl+C → sleep만 종료, 쉘 유지
-MiniShell$ sleep 5 &
+chocoShell$ ls -l                 # 파일 목록 출력
+chocoShell$ sleep 100             # Ctrl+C → sleep만 종료, 쉘 유지
+chocoShell$ sleep 5 &
 [1] 1523
-MiniShell$ jobs
+chocoShell$ jobs
 [1] Running  sleep 5
 # 5초 후
-MiniShell$ jobs                  # 실행 중인 작업 없음, 좀비 없음
+chocoShell$ jobs                  # 실행 중인 작업 없음, 좀비 없음
 ```
 
 ## 알려진 한계

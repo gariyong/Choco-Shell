@@ -18,7 +18,7 @@ static volatile size_t       prompt_len;
 static volatile sig_atomic_t at_prompt;   /* fgets로 입력을 기다리는 중이면 1 */
 static volatile sig_atomic_t interrupted; /* 입력 대기 중 Ctrl+C가 눌렸으면 1 */
 
-/* "MiniShell:/home/user$ " (getcwd: lecture3) */
+/* "chocoShell:/home/user$ " (getcwd: lecture3) */
 void print_prompt(void)
 {
     char cwd[PATH_MAX];

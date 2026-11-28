@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #include "shell.h"
@@ -36,6 +37,8 @@ typedef struct {
     size_t      pos;    /* 커서 위치 (바이트) */
     const char *prompt;
 } Edit;
+
+static int read_byte(unsigned char *c);
 
 /* ---------- 출력 도우미 (write 사용) ---------- */
 
@@ -177,34 +180,53 @@ static void set_line(Edit *e, const char *s)
     e->len = e->pos = strlen(e->buf);
 }
 
+/* 목록에는 경로 앞부분을 빼고 마지막 이름만 보여 준다 ("src/main.c" → "main.c", "src/sub/" → "sub/") */
+static const char *display_name(const char *s)
+{
+    size_t      n = strlen(s);
+    const char *p = s + n;
+
+    if (n > 0 && s[n - 1] == '/')
+        p--;                                       /* 디렉터리 끝의 '/'는 건너뛰고 찾는다 */
+    while (p > s && p[-1] != '/')
+        p--;
+    return p;
+}
+
+static int term_cols(void)
+{
+    struct winsize ws;
+
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
+        return ws.ws_col;
+    return 80;
+}
+
 /* 후보를 여러 줄에 나눠 출력한다 (ls처럼 열 맞춤) */
 static void show_candidates(char **c, int n)
 {
-    int maxw = 0, cols, shown = n > 100 ? 100 : n;
+    int maxw = 0, cols;
 
-    for (int i = 0; i < shown; i++) {
-        int w = text_width(c[i], strlen(c[i]));
+    for (int i = 0; i < n; i++) {
+        const char *d = display_name(c[i]);
+        int         w = text_width(d, strlen(d));
         if (w > maxw)
             maxw = w;
     }
-    cols = 80 / (maxw + 2);
+    cols = term_cols() / (maxw + 2);
     if (cols < 1)
         cols = 1;
 
     outs("\n");
-    for (int i = 0; i < shown; i++) {
-        outs(c[i]);
-        if ((i + 1) % cols == 0 || i == shown - 1) {
+    for (int i = 0; i < n; i++) {
+        const char *d = display_name(c[i]);
+        outs(d);
+        if ((i + 1) % cols == 0 || i == n - 1) {
             outs("\n");
         } else {
-            for (int pad = text_width(c[i], strlen(c[i])); pad < maxw + 2; pad++)
+            for (int pad = text_width(d, strlen(d)); pad < maxw + 2; pad++)
                 outs(" ");
         }
-    }
-    if (n > shown) {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "... (%d개 중 %d개만 표시)\n", n, shown);
-        outs(msg);
     }
 }
 
@@ -218,34 +240,59 @@ static void insert_escaped(Edit *e, const char *s, size_t n)
     }
 }
 
-/* Tab 처리 */
-static void complete(Edit *e)
+/* Tab 처리 (bash와 비슷하게 조용히)
+ *   빈 단어      : 아무것도 하지 않고 삑 (홈 디렉터리 전체가 쏟아지지 않게)
+ *   첫 번째 Tab  : 후보가 하나면 완성, 여럿이면 공통 부분까지만 채운다. 더 채울 게 없으면 삑
+ *   연속 두 번째 : 후보 목록. TAB_ASK개보다 많으면 먼저 볼지 묻는다
+ * 반환값: 후보가 여럿 남았으면 1 (다음 Tab에 목록을 보여 준다) */
+#define TAB_ASK 40
+
+static int complete(Edit *e, int again)
 {
     char **c;
     size_t start;
-    int    n = complete_find(e->buf, e->pos, &start, &c);
+    int    n, changed = 0;
 
-    if (n == 0) {
-        outs("\a");                                /* 후보 없음: 삑 */
-        return;
+    n = complete_find(e->buf, e->pos, &start, &c);
+    if (start == e->pos || n == 0) {
+        outs("\a");                                /* 빈 단어이거나 후보 없음: 삑 */
+        complete_free(c, n);
+        return 0;
     }
 
-    /* 커서 앞의 단어를 지우고 후보(또는 공통 부분)로 바꾼다 */
     size_t common = complete_common_len(c, n);
     char   before[MAX_LINE];
     snprintf(before, sizeof(before), "%.*s", (int)(e->pos - start), e->buf + start);
 
+    /* 커서 앞의 단어를 지우고 후보(또는 공통 부분)로 바꾼다 */
     delete_range(e, start, e->pos);
     insert_escaped(e, c[0], common);
+    if (n == 1 && (common == 0 || c[0][common - 1] != '/'))
+        insert(e, " ", 1);                         /* 완성된 파일·명령 뒤에 공백 (디렉터리는 계속 입력) */
+    changed = !(e->pos - start == strlen(before) && strncmp(e->buf + start, before, e->pos - start) == 0);
 
-    if (n == 1) {
-        if (common == 0 || c[0][common - 1] != '/')
-            insert(e, " ", 1);                     /* 완성된 파일·명령 뒤에 공백 (디렉터리는 계속 입력) */
-    } else if (strncmp(e->buf + start, before, e->pos - start) == 0 && e->pos - start == strlen(before)) {
-        show_candidates(c, n);                     /* 더 채울 수 없으면 후보 목록 */
+    if (!changed && n > 1) {
+        if (!again) {
+            outs("\a");                            /* 더 채울 게 없음: 한 번 더 누르면 목록 */
+        } else if (n > TAB_ASK) {
+            char          q[96];
+            unsigned char k = 0;
+
+            snprintf(q, sizeof(q), "\n후보 %d개를 모두 볼까요? (y/n) ", n);
+            outs(q);
+            while (read_byte(&k) == 1 && strchr("yYnN\x03\x1b\r\n ", k) == NULL)
+                ;
+            if (k == 'y' || k == 'Y' || k == ' ')
+                show_candidates(c, n);
+            else
+                outs("\n");
+        } else {
+            show_candidates(c, n);
+        }
     }
     complete_free(c, n);
     refresh(e);
+    return n > 1;
 }
 
 static void hist_add(const char *line)
@@ -331,6 +378,7 @@ int line_edit(char *buf, size_t size, const char *prompt)
     cur_edit = &e;
     jobs_notify_hook = redraw_hook;
 
+    int last_tab = 0;
     for (;;) {
         unsigned char c;
         sigset_t      during_read = old;
@@ -344,6 +392,8 @@ int line_edit(char *buf, size_t size, const char *prompt)
             result = -1;
             break;
         }
+        int was_tab = last_tab;                    /* 바로 앞 키가 후보를 여럿 남긴 Tab이었는지 */
+        last_tab = 0;
 
         if (c == '\r' || c == '\n') {              /* Enter */
             outs("\n");
@@ -364,7 +414,7 @@ int line_edit(char *buf, size_t size, const char *prompt)
             delete_range(&e, e.pos, next_char(&e, e.pos));
             refresh(&e);
         } else if (c == '\t') {
-            complete(&e);
+            last_tab = complete(&e, was_tab);
         } else if (c == 127 || c == KEY_CTRL('h')) { /* Backspace */
             delete_range(&e, prev_char(&e, e.pos), e.pos);
             refresh(&e);

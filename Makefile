@@ -1,4 +1,4 @@
-# MiniShell Makefile (UNIX/Linux, macOS)
+# chocoShell Makefile (UNIX/Linux, macOS)
 #   make              빌드 → ./minishell
 #   make run          실행
 #   make debug        파싱 결과를 출력하며 실행 (MINISHELL_DEBUG=1)
