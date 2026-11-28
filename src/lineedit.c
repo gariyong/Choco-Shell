@@ -10,6 +10,7 @@
  * ISIG를 껐으므로 Ctrl+C, Ctrl+Z는 시그널이 아니라 글자(0x03, 0x1A)로 들어온다.
  */
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,8 @@
 #include "shell.h"
 #include "lineedit.h"
 #include "complete.h"
+#include "jobs.h"
+#include "signal_handler.h"
 
 #define KEY_CTRL(c) ((c) & 0x1f)
 #define HIST_MAX    100
@@ -88,20 +91,39 @@ static int text_width(const char *s, size_t n)
     return w;
 }
 
-/* 줄 전체를 다시 그린다: 줄 처음으로 → 프롬프트 + 내용 → 남은 부분 지우기 → 커서 위치로 */
+/*
+ * 줄 전체를 다시 그린다: 줄 처음으로 → 프롬프트 + 내용 → 남은 부분 지우기 → 커서 위치로
+ * B의 SIGCHLD 핸들러(백그라운드 완료 알림)에서도 불리므로 write()와 직접 만든 숫자 변환만 쓴다.
+ * (snprintf, printf는 시그널 핸들러에서 쓰면 안 되는 함수다: lecture8)
+ */
 static void refresh(Edit *e)
 {
-    char seq[32];
+    char seq[16];
     int  back = text_width(e->buf + e->pos, e->len - e->pos);
+    int  k = (int)sizeof(seq);
 
     outs("\r");
     outs(e->prompt);
     out(e->buf, e->len);
     outs("\x1b[K");
-    if (back > 0) {
-        snprintf(seq, sizeof(seq), "\x1b[%dD", back);
-        outs(seq);
+    if (back > 0) {                                /* "\x1b[<back>D" : 커서를 back칸 왼쪽으로 */
+        seq[--k] = 'D';
+        do
+            seq[--k] = (char)('0' + back % 10);
+        while ((back /= 10) > 0 && k > 2);
+        seq[--k] = '[';
+        seq[--k] = '\x1b';
+        out(seq + k, sizeof(seq) - (size_t)k);
     }
+}
+
+/* 백그라운드 작업 완료 알림(B) 뒤에 프롬프트와 입력 중이던 글자를 다시 그린다 */
+static Edit *volatile cur_edit;
+
+static void redraw_hook(void)
+{
+    if (cur_edit)
+        refresh(cur_edit);
 }
 
 /* ---------- 편집 동작 ---------- */
@@ -300,9 +322,23 @@ int line_edit(char *buf, size_t size, const char *prompt)
     if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) < 0)
         return -1;
 
+    /*
+     * 키를 처리하는 동안에는 SIGCHLD를 막고, 키를 기다리는(read) 동안에만 허용한다.
+     * 그래야 B의 완료 알림 핸들러가 refresh()를 부를 때 편집 중인 버퍼가 반쯤 바뀐 상태가 아니다.
+     */
+    sigset_t old;
+    block_sigchld(&old);
+    cur_edit = &e;
+    jobs_notify_hook = redraw_hook;
+
     for (;;) {
         unsigned char c;
-        int           r = read_byte(&c);
+        sigset_t      during_read = old;
+
+        sigdelset(&during_read, SIGCHLD);
+        sigprocmask(SIG_SETMASK, &during_read, NULL); /* 키를 기다리는 동안만 SIGCHLD 허용 */
+        int r = read_byte(&c);
+        block_sigchld(NULL);
 
         if (r <= 0) {
             result = -1;
@@ -382,6 +418,9 @@ int line_edit(char *buf, size_t size, const char *prompt)
         /* 그 밖의 제어 문자(Ctrl+Z 등)는 무시 */
     }
 
+    jobs_notify_hook = NULL;
+    cur_edit = NULL;
+    sigprocmask(SIG_SETMASK, &old, NULL);          /* 원래 시그널 마스크로 */
     tcsetattr(STDIN_FILENO, TCSANOW, &orig);       /* 원래 터미널 설정으로 복원 */
     return result;
 }

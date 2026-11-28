@@ -57,6 +57,8 @@ int main(void)
             print_prompt();                  /* [A] F01 */
 
         if (read_line(line, sizeof(line)) < 0) { /* [A] F02: Ctrl+D */
+            if (interactive && !jobs_confirm_exit())
+                continue;                    /* [B] 끝나지 않은 작업이 있으면 한 번 막고 알려 준다 */
             if (interactive)
                 printf("exit\n");
             break;
