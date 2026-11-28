@@ -34,4 +34,14 @@ void print_jobs(void);
 int  fg_job(char **argv);
 int  bg_job(char **argv);
 
+/*
+ * 쉘을 끝내도 되는지 확인한다 (추가 기능: 종료 전 확인). 1 = 종료, 0 = 경고만 하고 계속.
+ * 터미널에서 끝나지 않은 작업이 있으면 처음에는 목록을 보여 주고 0,
+ * 바로 다음에 다시 부르면 남은 작업에 SIGHUP을 보내고 1. 터미널이 아니면 항상 1.
+ */
+int  jobs_confirm_exit(void);
+
+/* exit가 아닌 명령을 실행하면 호출: 다음 exit에서 다시 경고한다 */
+void jobs_cancel_exit(void);
+
 #endif

@@ -88,6 +88,43 @@ void print_jobs(void)
                    jobs[i].state == JOB_STOPPED ? "Stopped" : "Running", jobs[i].cmdline);
 }
 
+static int exit_warned;   /* 직전 명령이 경고만 하고 끝난 exit였으면 1 */
+
+int jobs_confirm_exit(void)
+{
+    int left = 0;
+
+    if (!job_control)          /* 스크립트처럼 터미널이 아니면 bash처럼 그냥 종료 */
+        return 1;
+    reap_jobs();
+    for (int i = 0; i < MAX_JOBS; i++)
+        if (jobs[i].id != 0)
+            left++;
+    if (left == 0)
+        return 1;
+
+    if (!exit_warned) {
+        exit_warned = 1;
+        printf("%s: 아직 끝나지 않은 작업이 %d개 있습니다.\n", SHELL_NAME, left);
+        print_jobs();
+        printf("그래도 종료하려면 exit를 한 번 더 입력하세요. (남은 작업은 SIGHUP으로 종료됩니다)\n");
+        return 0;
+    }
+
+    /* 두 번째 exit: 남은 작업에 SIGHUP. 멈춘 작업은 SIGCONT로 깨워야 SIGHUP을 처리한다 (lecture8) */
+    for (int i = 0; i < MAX_JOBS; i++)
+        if (jobs[i].id != 0) {
+            kill(-jobs[i].pgid, SIGHUP);
+            kill(-jobs[i].pgid, SIGCONT);
+        }
+    return 1;
+}
+
+void jobs_cancel_exit(void)
+{
+    exit_warned = 0;
+}
+
 /* "%2" 또는 "2"로 지정한 작업, 없으면 번호가 가장 큰 작업. SIGCHLD를 막은 상태에서 호출한다.
  * shortcut: bash의 "현재 작업(+)" 대신 번호가 가장 큰 작업을 고른다, 필요하면 최근 사용 순서를 기록한다. */
 static Job *pick_job(char **argv, const char *name)
