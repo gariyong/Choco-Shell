@@ -18,6 +18,7 @@
 #include "signal_handler.h"
 #include "jobs.h"
 #include "history.h"
+#include "explorer.h"
 
 int   g_last_status = 0;
 pid_t g_shell_pid;
@@ -38,7 +39,7 @@ void shell_error(const char *fmt, ...)
     fputc('\n', stderr);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     char     line[MAX_LINE];
     Pipeline p;
@@ -46,12 +47,18 @@ int main(void)
     int      interactive = isatty(STDIN_FILENO);
     int      debug = getenv("MINISHELL_DEBUG") != NULL;
 
+    /* 일반 대화형 실행은 탐색 패널, --plain은 기존 쉘. */
+    if (!(argc > 1 && strcmp(argv[1], "--plain") == 0) && !getenv("MINISHELL_PLAIN")) {
+        int ui_status = explorer_start();
+        if (ui_status >= 0) return ui_status;
+    }
     g_shell_pid = getpid();
     init_signals();          /* [B] */
     load_history();          /* [C] */
     atexit(save_history);    /* [C] exit 내장 명령어로 끝나도 저장되도록 (atexit, lecture6) */
 
     for (;;) {
+        explorer_refresh();                  /* 명령 실행 후 현재 디렉터리 목록 갱신 */
         reap_jobs();                         /* [B] 끝난 백그라운드 작업 회수 */
         if (interactive)
             print_prompt();                  /* [A] F01 */
