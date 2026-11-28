@@ -207,7 +207,7 @@ int jobs_confirm_exit(void)
         exit_warned = 1;
         printf("%s: 아직 끝나지 않은 작업이 %d개 있습니다.\n", SHELL_NAME, left);
         print_jobs();
-        printf("그래도 종료하려면 exit를 한 번 더 입력하세요. (남은 작업은 SIGHUP으로 종료됩니다)\n");
+        printf("그래도 종료하려면 한 번 더 exit를 입력하거나 Ctrl+D를 누르세요. (남은 작업은 SIGHUP으로 종료됩니다)\n");
         return 0;
     }
 

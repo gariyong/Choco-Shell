@@ -77,6 +77,22 @@ send(fd, 'exit\n'); exited(pid)
 if not gone(job):
     os.killpg(job, signal.SIGKILL)
 
+# 3-1. 경고로 막힌 exit는 $?를 바꾸지 않는다: 이어서 친 exit는 직전 명령의 종료 코드(7)로 끝나야 한다
+pid, fd = spawn(); read_for(fd, 0.3)
+send(fd, 'sleep 100 &\n')
+send(fd, "sh -c 'exit 7'\n")
+out = send(fd, 'exit\n')
+report('경고 문구에 exit와 Ctrl+D 안내', 'exit를 입력하거나 Ctrl+D를 누르세요' in out)
+send(fd, 'exit\n')
+code = None
+end = time.time() + 1.0
+while code is None and time.time() < end:
+    r, st = os.waitpid(pid, os.WNOHANG)
+    if r:
+        code = os.WEXITSTATUS(st) if os.WIFEXITED(st) else -1
+    time.sleep(0.05)
+report('막힌 exit 뒤 exit는 직전 종료 코드(7)로 종료', code == 7)
+
 # 4. 멈춘 작업(Ctrl+Z)도 경고하고, 종료할 때 SIGCONT로 깨워 SIGHUP으로 끝낸다
 pid, fd = spawn(); read_for(fd, 0.3)
 send(fd, 'sleep 100\n', 0.5); send(fd, '\x1a', 0.5)
