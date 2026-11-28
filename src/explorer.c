@@ -1,5 +1,7 @@
 /* ANSI + POSIX PTY: 기존 쉘을 왼쪽 가상 터미널에 격리하고 오른쪽 목록을 그린다. */
+#ifndef __sun   /* Solaris 11.3은 700을 모른다. Solaris는 __EXTENSIONS__로 모두 보인다. */
 #define _XOPEN_SOURCE 700
+#endif
 #include "explorer.h"
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -18,6 +20,9 @@
 #include <locale.h>
 #include <wchar.h>
 #include <limits.h>
+#ifdef __sun
+#include <stropts.h>   /* Solaris PTY: 슬레이브에 터미널 모듈을 직접 올려야 한다 */
+#endif
 
 #ifndef PATH_MAX
 #define PATH_MAX 4096
@@ -152,6 +157,9 @@ int explorer_start(void){
     if(tcgetattr(0,&saved)<0||resize_screen(master,ws)<0){free(slave);close(master);close(channel[0]);close(channel[1]);return -1;}
     pid_t child=fork();if(child<0){free(slave);close(master);close(channel[0]);close(channel[1]);free(cells);cells=NULL;return -1;}
     if(child==0){close(channel[0]);close(master);if(setsid()<0)_exit(125);int fd=open(slave,O_RDWR);free(slave);if(fd<0)_exit(125);
+#ifdef __sun
+        if(ioctl(fd,I_FIND,"ldterm")==0){(void)ioctl(fd,I_PUSH,"ptem");(void)ioctl(fd,I_PUSH,"ldterm");(void)ioctl(fd,I_PUSH,"ttcompat");}
+#endif
 #ifdef TIOCSCTTY
         (void)ioctl(fd,TIOCSCTTY,0);
 #endif

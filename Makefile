@@ -5,8 +5,19 @@
 #   make test         파서·자동 완성 단위 테스트 + 쉘 통합 테스트
 #   make clean        빌드 결과 삭제
 
-CC      ?= gcc
+# make에는 기본값 CC=cc가 있어서 ?=로는 바뀌지 않는다. 명령줄로 주지 않았으면 gcc를 쓴다.
+ifeq ($(origin CC),default)
+CC      := gcc
+endif
+
+# Solaris(SunOS, 학교 서버): 200809L·700 같은 값을 모르는 버전이 있어서 기능 매크로 대신 __EXTENSIONS__를 쓴다.
+# Solaris에서는 gmake로 빌드한다.
+UNAME_S := $(shell uname -s 2>/dev/null)
+ifeq ($(UNAME_S),SunOS)
+CFLAGS  := -Wall -Wextra -g -std=gnu99 -D__EXTENSIONS__ -Iinclude
+else
 CFLAGS  := -Wall -Wextra -g -std=c11 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -Iinclude
+endif
 TARGET  := minishell
 
 SRCS    := $(wildcard src/*.c)

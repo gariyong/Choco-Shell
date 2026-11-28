@@ -9,6 +9,10 @@
 #include <stdlib.h>
 #include <sys/wait.h>
 
+#ifndef WCOREDUMP          /* POSIX 표준이 아니라 없는 시스템도 있다 */
+#define WCOREDUMP(s) 0
+#endif
+
 #include "shell.h"
 #include "status.h"
 
