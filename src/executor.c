@@ -51,6 +51,14 @@ int execute_pipeline(Pipeline *p)
     int      n = 0, status, stopped;
     sigset_t old;
     Command *first = &p->commands[0];
+    int      is_exit = p->command_count == 1 && !p->background && first->argv[0]
+                       && strcmp(first->argv[0], "exit") == 0;
+
+    /* 끝나지 않은 작업이 있으면 exit를 한 번 막고 알려 준다 (추가 기능: 종료 전 확인) */
+    if (is_exit && !jobs_confirm_exit())
+        return 1;
+    if (!is_exit)
+        jobs_cancel_exit();
 
     if (p->command_count == 1 && !p->background && first->argv[0]) {
         /* fg, bg는 쉘의 작업 목록을 다루므로 여기서 처리한다 (A의 내장 명령어 표에는 없음) */
