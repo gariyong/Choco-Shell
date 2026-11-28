@@ -1,0 +1,6 @@
+build/
+minishell
+*.o
+*.d
+.minishell_history
+*.bundle
