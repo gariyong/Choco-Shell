@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as root:
         return data.rsplit(b'\x1b[?25l',1)[-1]
     try:
         initial = receive(1.5)
-        assert b'FILE EXPLORER' in initial and b'Choco-Shell $ ' in initial
+        assert b'FILE EXPLORER' in initial and b'chocoShell $ ' in initial
         frame = last_frame(command('touch demo.c'))
         assert b'<C> \x1b[0mdemo.c' in frame, frame
         frame = last_frame(command('mkdir sub'))
@@ -83,11 +83,18 @@ with tempfile.TemporaryDirectory() as root:
             rebuilt = b''.join(line[5:].rstrip() for line in names[:(len(longfile)+side_width-6)//(side_width-5)])
             assert rebuilt == longfile.encode(), (width, rebuilt, names)
         command('cd ..')
-        os.write(fd,b'sleep 10\n');receive(.3);os.write(fd,b'\x03');assert b'Choco-Shell $ ' in receive()
+        os.write(fd,b'sleep 10\n');receive(.3);os.write(fd,b'\x03');assert b'chocoShell $ ' in receive()
         output = command('exit');assert b'\x1b[?1049l' in output
         _, status = os.waitpid(pid,0); pid = 0
         assert os.WIFEXITED(status)
-        print('PASS: explorer, touch, mkdir, rm, cd, pipe, Ctrl+C, terminal restore')
+        # 패널이 없는 --plain 모드에서는 프롬프트에 현재 경로가 보여야 한다 (F01).
+        os.close(fd)
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(root); os.environ.update(HOME=root, TERM='xterm'); os.execv(BIN, [BIN, '--plain'])
+        assert ('chocoShell:' + root + '$ ').encode() in receive(1)
+        command('exit'); os.waitpid(pid,0); pid = 0
+        print('PASS: explorer, touch, mkdir, rm, cd, pipe, Ctrl+C, terminal restore, plain prompt')
     finally:
         os.close(fd)
         if pid:
