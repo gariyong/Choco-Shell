@@ -73,6 +73,7 @@ int execute_pipeline(Pipeline *p)
             return run_builtin_here(first);
     }
 
+    jobs_at_prompt = 0;              /* 명령 실행 중: 완료 알림 때 프롬프트 줄을 건드리지 않는다 */
     if (setup_pipes(p, pipes) < 0)   /* [C] fork 이전 */
         return 1;
 
@@ -93,7 +94,7 @@ int execute_pipeline(Pipeline *p)
         return 1;
     }
     if (p->background) {
-        int id = add_job(pgid, p, JOB_RUNNING);
+        int id = add_job(pgid, pids[n - 1], p, JOB_RUNNING);
         sigprocmask(SIG_SETMASK, &old, NULL);
         if (id > 0) {
             printf("[%d] %d\n", id, (int)pgid);
@@ -114,7 +115,7 @@ int execute_pipeline(Pipeline *p)
             break;
         }
         block_sigchld(&old);   /* Ctrl+Z로 멈춤: 작업 목록에 Stopped로 등록 */
-        int id = add_job(pgid, p, JOB_STOPPED);
+        int id = add_job(pgid, pids[n - 1], p, JOB_STOPPED);
         sigprocmask(SIG_SETMASK, &old, NULL);
         if (id > 0)
             break;

@@ -6,6 +6,8 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "shell.h"
 #include "process.h"
@@ -14,13 +16,14 @@
 #include "status.h"
 
 static Job jobs[MAX_JOBS];
+static int tty_out = -1;   /* 표준 출력이 터미널이면 1 (add_job에서 한 번 확인) */
 
 static void print_stopped(const Job *j)
 {
     printf("\n[%d] Stopped  %s\n", j->id, j->cmdline);   /* 앞의 줄바꿈: 터미널에 찍힌 ^Z 다음 줄 */
 }
 
-int add_job(pid_t pgid, Pipeline *p, JobState state)
+int add_job(pid_t pgid, pid_t last, Pipeline *p, JobState state)
 {
     for (int i = 0; i < MAX_JOBS; i++) {
         if (jobs[i].id != 0)
@@ -38,6 +41,12 @@ int add_job(pid_t pgid, Pipeline *p, JobState state)
         jobs[i].id = i + 1;
         jobs[i].pgid = pgid;
         jobs[i].state = state;
+        jobs[i].last = last;
+        jobs[i].raw = -1;
+        jobs[i].notified = 0;
+        clock_gettime(CLOCK_MONOTONIC, &jobs[i].start);
+        if (tty_out < 0)
+            tty_out = isatty(STDOUT_FILENO);
         if (state == JOB_STOPPED)
             print_stopped(&jobs[i]);
         return jobs[i].id;
@@ -60,10 +69,98 @@ void check_jobs(void)
                 jobs[i].state = JOB_STOPPED;
             else if (WIFCONTINUED(st))
                 jobs[i].state = JOB_RUNNING;
+            else if (r == jobs[i].last)
+                jobs[i].raw = st;       /* 알림에 쓸 마지막 명령의 종료 상태 */
         }
         if (r < 0 && errno == ECHILD)   /* 그룹의 프로세스가 모두 회수됨 */
             jobs[i].state = JOB_DONE;
     }
+}
+
+/* ---------- 완료 즉시 알림 (추가 기능) ----------
+ * bash는 백그라운드 작업이 끝나도 Enter를 쳐야 알려 준다(set -b를 켜야 바로 알림).
+ * 이 쉘은 SIGCHLD 핸들러에서 바로 알린다. 핸들러 안에서는 printf를 쓸 수 없으므로
+ * 문자열을 직접 이어 붙여 write()로 출력한다 (async-signal-safe, lecture8). */
+
+void (*volatile jobs_notify_hook)(void);
+volatile sig_atomic_t jobs_at_prompt = 1;   /* 입력을 기다리는 중이면 1 */
+
+typedef struct {
+    char   b[MAX_LINE + 256];
+    size_t n;
+} Msg;
+
+static void m_str(Msg *m, const char *s)
+{
+    while (*s && m->n < sizeof(m->b) - 1)
+        m->b[m->n++] = *s++;
+}
+
+static void m_int(Msg *m, long v)
+{
+    char t[24];
+    int  k = 0;
+
+    do
+        t[k++] = (char)('0' + v % 10);
+    while ((v /= 10) > 0 && k < (int)sizeof(t));
+    while (k > 0 && m->n < sizeof(m->b) - 1)
+        m->b[m->n++] = t[--k];
+}
+
+/* "[1] 완료  sleep 5  (5.0초)\n" */
+static void format_done(Msg *m, const Job *j, const struct timespec *now)
+{
+    long long ns = (long long)(now->tv_sec - j->start.tv_sec) * 1000000000LL
+                 + (now->tv_nsec - j->start.tv_nsec);
+    long      ds = ns > 0 ? (long)(ns / 100000000LL) : 0;   /* 0.1초 단위 */
+
+    m_str(m, "[");
+    m_int(m, j->id);
+    m_str(m, "] ");
+    if (j->raw < 0 || (WIFEXITED(j->raw) && WEXITSTATUS(j->raw) == 0)) {
+        m_str(m, "완료");
+    } else if (WIFEXITED(j->raw)) {
+        m_str(m, "실패(종료 코드 ");
+        m_int(m, WEXITSTATUS(j->raw));
+        m_str(m, ")");
+    } else {
+        m_str(m, "종료됨: ");
+        m_str(m, signal_desc(WTERMSIG(j->raw)));
+        m_str(m, " [");
+        m_str(m, signal_name(WTERMSIG(j->raw)));
+        m_str(m, "]");
+    }
+    m_str(m, "  ");
+    m_str(m, j->cmdline);
+    m_str(m, "  (");
+    m_int(m, ds / 10);
+    m_str(m, ".");
+    m_int(m, ds % 10);
+    m_str(m, "초)\n");
+}
+
+void notify_jobs(void)
+{
+    struct timespec now;
+    int             shown = 0;
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    for (int i = 0; i < MAX_JOBS; i++) {
+        Msg m = { .n = 0 };
+
+        if (jobs[i].id == 0 || jobs[i].state != JOB_DONE || jobs[i].notified)
+            continue;
+        if (!shown && jobs_at_prompt && tty_out == 1)   /* 프롬프트 줄은 비우거나 다음 줄로 */
+            m_str(&m, jobs_notify_hook ? "\r\x1b[K" : "\n");
+        format_done(&m, &jobs[i], &now);
+        if (write(STDOUT_FILENO, m.b, m.n) < 0)
+            return;
+        jobs[i].notified = 1;
+        shown = 1;
+    }
+    if (shown && jobs_at_prompt && jobs_notify_hook)
+        jobs_notify_hook();                             /* A: 프롬프트와 입력 중이던 글자 다시 그리기 */
 }
 
 void reap_jobs(void)
@@ -72,11 +169,13 @@ void reap_jobs(void)
 
     block_sigchld(&old);
     check_jobs();
+    fflush(stdout);            /* 먼저 버퍼에 있던 출력이 알림보다 앞에 나오도록 */
+    jobs_at_prompt = 0;        /* 이제 프롬프트를 새로 출력하므로 줄을 비울 필요가 없다 */
+    notify_jobs();             /* SIGCHLD를 막아 둔 동안 끝난 작업 */
     for (int i = 0; i < MAX_JOBS; i++)
-        if (jobs[i].id != 0 && jobs[i].state == JOB_DONE) {
-            printf("[%d] Done  %s\n", jobs[i].id, jobs[i].cmdline);
+        if (jobs[i].id != 0 && jobs[i].state == JOB_DONE)
             jobs[i].id = 0;
-        }
+    jobs_at_prompt = 1;
     sigprocmask(SIG_SETMASK, &old, NULL);
 }
 
