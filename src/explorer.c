@@ -86,12 +86,39 @@ static void scan(void) {
 }
 /* 기본 VT 화면 버퍼. UTF-8 글자는 한 셀에 저장하고 넓은 글자의 두 번째 셀은 표시하지 않는다. */
 typedef struct { char s[5]; unsigned char wide; } Cell;
+/* 입력 편집은 기존 터미널 좌표 규칙을 유지하고, 일반 출력만 단어 단위로 접는다. */
+static int word_wrap=1, word_start=-1;
+void explorer_word_wrap(int enabled) {
+    if(notify_fd<0)return;
+    int saved_errno=errno;
+    const char *seq=enabled?ESC "[?9001h":ESC "[?9001l";
+    (void)write_all(STDOUT_FILENO,seq,strlen(seq));
+    errno=saved_errno;
+}
 static Cell *cells; static int rows,cols,x,y,sx,sy,wrap_pending,outer_cols,side;
 static int state,params[16],np,priv; static char utf[5]; static int un,need;
 static Cell *cell(int r,int c){return &cells[(size_t)r*cols+c];}
 static void clear_row(int r,int a,int b){if(a<0)a=0;if(b>cols)b=cols;if(a<b)memset(cell(r,a),0,(size_t)(b-a)*sizeof(Cell));}
-static void newline(void){wrap_pending=0;if(y<rows-1)y++;else{memmove(cells,cells+cols,(size_t)(rows-1)*cols*sizeof(Cell));clear_row(rows-1,0,cols);}}
-static void putglyph(const char *s,int width){if(wrap_pending||x+width>cols){x=0;newline();} if(width>cols)return;
+static void newline(void){word_start=-1;wrap_pending=0;if(y<rows-1)y++;else{memmove(cells,cells+cols,(size_t)(rows-1)*cols*sizeof(Cell));clear_row(rows-1,0,cols);}}
+static void putglyph(const char *s,int width){
+    int space=!strcmp(s," ");
+    if(width>cols)return;
+    if(wrap_pending||x+width>cols){
+        /* 이미 그린 단어의 앞부분을 다음 줄로 옮긴다. PTY read 경계와 무관하며
+         * 한글의 두 번째 셀도 함께 복사한다. 폭보다 긴 단어는 글자 단위로 접는다. */
+        int end=wrap_pending?cols:x;
+        int n=end-word_start;
+        if(word_wrap&&!space&&word_start>0&&n>0&&n+width<=cols){
+            Cell prefix[500];
+            memcpy(prefix,cell(y,word_start),(size_t)n*sizeof(Cell));
+            clear_row(y,word_start,end);
+            x=0;newline();
+            memcpy(cell(y,0),prefix,(size_t)n*sizeof(Cell));
+            x=n;word_start=0;
+        }else{x=0;newline();}
+    }
+    if(space||!word_wrap)word_start=-1;
+    else if(word_start<0)word_start=x;
     if(cell(y,x)->wide && x>0)memset(cell(y,x-1),0,sizeof(Cell));
     if(x+1<cols && cell(y,x+1)->wide)memset(cell(y,x+1),0,sizeof(Cell));
     Cell *c=cell(y,x);memset(c,0,sizeof *c);memcpy(c->s,s,strlen(s)+1);
@@ -100,7 +127,10 @@ static void putglyph(const char *s,int width){if(wrap_pending||x+width>cols){x=0
 }
 static int clamp(int v,int hi){return v<0?0:v>hi?hi:v;}
 static int arg(int i,int def){return i<np&&params[i]>0?params[i]:def;}
-static void csi(unsigned char c){int a=arg(0,1);wrap_pending=0;
+static void csi(unsigned char c){int a=arg(0,1);
+    if(priv&&params[0]==9001&&(c=='h'||c=='l')){word_wrap=c=='h';word_start=-1;return;}
+    if(c=='m')return; /* 색상 변경은 단어 경계가 아니다. */
+    word_start=-1;wrap_pending=0;
     if(priv)return; /* 외부 프로그램의 화면 모드 변경은 실제 PuTTY에 전달하지 않는다. */
     switch(c){case 'A':y=clamp(y-a,rows-1);break;case 'B':y=clamp(y+a,rows-1);break;
     case 'C':x=clamp(x+a,cols-1);break;case 'D':x=clamp(x-a,cols-1);break;
@@ -118,7 +148,7 @@ static void feed(unsigned char c){
     if(state==1){state=0;if(c=='['){state=2;np=1;priv=0;memset(params,0,sizeof params);}else if(c==']'||c=='P'||c=='_'||c=='^')state=3;else if(c=='7'){sx=x;sy=y;}else if(c=='8'){x=clamp(sx,cols-1);y=clamp(sy,rows-1);}return;}
     if(state==2){if(c>='0'&&c<='9'){if(params[np-1]<10000)params[np-1]=params[np-1]*10+c-'0';}else if(c==';'){if(np<16)np++;}else if(c=='?'||c=='>'||c=='!')priv=1;else if(c>=0x40&&c<=0x7e){csi(c);state=0;}else if(c==27)state=1;return;}
     if(un){if((c&0xc0)==0x80){utf[un++]=(char)c;if(un==need){utf[un]=0;wchar_t w;mbstate_t mb={0};int width=1;if(mbrtowc(&w,utf,(size_t)un,&mb)!=(size_t)-1){int z=wcwidth(w);if(z==2)width=2;}putglyph(utf,width);un=0;}return;}un=0;putglyph("?",1);}
-    if(c==27){state=1;return;}if(c=='\r'){x=0;wrap_pending=0;return;}if(c=='\n'){newline();return;}if(c=='\b'){x=clamp(x-1,cols-1);wrap_pending=0;return;}if(c=='\t'){int next=(x/8+1)*8;while(x<next&&x<cols-1)putglyph(" ",1);return;}
+    if(c==27){state=1;return;}if(c=='\r'){x=0;word_start=-1;wrap_pending=0;return;}if(c=='\n'){newline();return;}if(c=='\b'){word_start=-1;x=clamp(x-1,cols-1);wrap_pending=0;return;}if(c=='\t'){int next=(x/8+1)*8;while(x<next&&x<cols-1)putglyph(" ",1);return;}
     if(c<32||c==127)return;
     if(c<128){char s[2]={(char)c,0};putglyph(s,1);}else if(c>=0xc2&&c<=0xf4){utf[0]=(char)c;un=1;need=c<0xe0?2:c<0xf0?3:4;}else putglyph("?",1);
 }
@@ -144,7 +174,7 @@ static int resize_screen(int master,struct winsize ws){
     int ns=oc>=75?oc/3:15;if(ns>42)ns=42;int nc=oc-ns-2;
     Cell *newcells=calloc((size_t)nr*nc,sizeof *newcells);if(!newcells)return -1;
     for(int r=0;r<rows&&r<nr;r++)for(int c=0;c<cols&&c<nc;c++)newcells[(size_t)r*nc+c]=*cell(r,c);
-    free(cells);cells=newcells;rows=nr;cols=nc;side=ns;outer_cols=oc;x=clamp(x,cols-1);y=clamp(y,rows-1);wrap_pending=0;
+    free(cells);cells=newcells;rows=nr;cols=nc;side=ns;outer_cols=oc;x=clamp(x,cols-1);y=clamp(y,rows-1);wrap_pending=0;word_start=-1;
     ws.ws_row=(unsigned short)rows;ws.ws_col=(unsigned short)cols;ioctl(master,TIOCSWINSZ,&ws);if(raw_active)fputs(ESC "[2J",stdout);return 0;
 }
 int explorer_start(void){
@@ -168,6 +198,7 @@ int explorer_start(void){
         notify_fd=channel[1];fcntl(notify_fd,F_SETFD,FD_CLOEXEC);setenv("TERM","vt100",1);free(cells);cells=NULL;return -1;
     }
     free(slave);close(channel[1]);setlocale(LC_CTYPE,"");
+    if(MB_CUR_MAX==1 && !setlocale(LC_CTYPE,"C.UTF-8")) (void)setlocale(LC_CTYPE,"en_US.UTF-8");
     struct termios raw=saved;raw.c_iflag&=~(BRKINT|ICRNL|INPCK|ISTRIP|IXON);raw.c_oflag&=~OPOST;raw.c_cflag|=CS8;raw.c_lflag&=~(ECHO|ICANON|IEXTEN|ISIG);raw.c_cc[VMIN]=1;raw.c_cc[VTIME]=0;
     if(tcsetattr(0,TCSANOW,&raw)<0){kill(child,SIGHUP);close(master);close(channel[0]);waitpid(child,NULL,0);return 125;}
     raw_active=1;atexit(restore);signal(SIGTERM,on_stop);signal(SIGHUP,on_stop);signal(SIGINT,on_stop);signal(SIGWINCH,on_resize);signal(SIGPIPE,SIG_IGN);

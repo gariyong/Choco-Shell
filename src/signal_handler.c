@@ -30,6 +30,15 @@ static void on_sigchld(int sig)
     errno = saved;
 }
 
+/* 터미널이 닫히면(SIGHUP) bash처럼 남은 작업에도 SIGHUP을 보내고, 원래 동작대로 SIGHUP으로 끝난다.
+ * 그냥 죽으면 백그라운드 작업이 주인 없이 계속 남는다. (kill, signal, raise는 핸들러에서 안전) */
+static void on_sighup(int sig)
+{
+    jobs_hangup_all();
+    signal(sig, SIG_DFL);
+    raise(sig);                 /* 핸들러가 끝나는 순간 기본 동작(종료)이 일어난다 */
+}
+
 void init_signals(void)
 {
     struct sigaction sa;
@@ -44,6 +53,10 @@ void init_signals(void)
     sa.sa_handler = on_sigchld;
     sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
     sigaction(SIGCHLD, &sa, NULL);
+
+    sa.sa_handler = on_sighup;
+    sa.sa_flags = 0;
+    sigaction(SIGHUP, &sa, NULL);
 
     /* 쉘 자신은 Ctrl+Z로 멈추지 않는다. SIGTTOU를 무시해야 쉘이 터미널을 다시 가져올 수 있다(tcsetpgrp). */
     signal(SIGQUIT, SIG_IGN);
@@ -61,6 +74,7 @@ void reset_signals(void)
     signal(SIGINT, SIG_DFL);
     signal(SIGQUIT, SIG_DFL);
     signal(SIGCHLD, SIG_DFL);
+    signal(SIGHUP, SIG_DFL);
     signal(SIGTSTP, SIG_DFL);
     signal(SIGTTIN, SIG_DFL);
     signal(SIGTTOU, SIG_DFL);

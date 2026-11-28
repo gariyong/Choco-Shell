@@ -49,6 +49,20 @@ with tempfile.TemporaryDirectory() as root:
         frame = last_frame(command('cd sub'))
         assert (root+'/sub').encode() in frame and b'0 entries' in frame
         assert b'hello' in command('echo hello | cat')
+        # 100열 화면에서 쉘 패널은 65열: 60칸 + 공백 뒤 한글 단어를 통째로 이동.
+        sample = pathlib.Path(root, 'sub', 'wrap.txt')
+        sample.write_text('a'*60 + ' 작업이 완료되었습니다.\n' + 'b'*70 + '\n', encoding='utf-8')
+        frame = last_frame(command('cat wrap.txt'))
+        import re
+        lines = re.findall(rb'\x1b\[\d+;1H\x1b\[0m(.*?)\x1b\[\d+;66H', frame)
+        assert any(line.rstrip() == b'a'*60 for line in lines), lines
+        assert any(line.startswith('작업이 완료되었습니다.'.encode()) for line in lines), lines
+        assert any(line == b'b'*65 for line in lines), lines
+        assert any(line.rstrip() == b'b'*5 for line in lines), lines
+        # 입력 편집 시 기존 방향키 동작 유지.
+        os.write(fd, b'echo ac\x1b[Db\n')
+        assert any(line.rstrip() == b'abc' for line in re.findall(rb'\x1b\[\d+;1H\x1b\[0m(.*?)\x1b\[\d+;66H', last_frame(receive())))
+
         os.write(fd,b'sleep 10\n');receive(.3);os.write(fd,b'\x03');assert b'MiniShell:' in receive()
         output = command('exit');assert b'\x1b[?1049l' in output
         _, status = os.waitpid(pid,0); pid = 0
