@@ -60,10 +60,13 @@ int main(int argc, char **argv)
     for (;;) {
         explorer_refresh();                  /* 명령 실행 후 현재 디렉터리 목록 갱신 */
         reap_jobs();                         /* [B] 끝난 백그라운드 작업 회수 */
+        explorer_word_wrap(0);
         if (interactive)
             print_prompt();                  /* [A] F01 */
 
-        if (read_line(line, sizeof(line)) < 0) { /* [A] F02: Ctrl+D */
+        int input_status = read_line(line, sizeof(line));
+        explorer_word_wrap(1);
+        if (input_status < 0) { /* [A] F02: Ctrl+D */
             if (interactive && !jobs_confirm_exit())
                 continue;                    /* [B] 끝나지 않은 작업이 있으면 한 번 막고 알려 준다 */
             if (interactive)
