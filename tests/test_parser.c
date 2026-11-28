@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #include "shell.h"
 #include "parser.h"
@@ -207,6 +210,49 @@ static void test_variables(void)
     g_last_status = 0;
 }
 
+static void test_backslash(void)
+{
+    char line[] = "echo a\\ b \\| \"c\\\"d\" \"e\\$X\" 'f\\g'";
+    Pipeline p;
+
+    printf("[backslash] %s\n", line);
+    CHECK(parse_line(line, &p) == 0);
+    CHECK(p.command_count == 1);
+    CHECK(p.commands[0].argc == 6);
+    CHECK(STREQ(p.commands[0].argv[1], "a b"));
+    CHECK(STREQ(p.commands[0].argv[2], "|"));
+    CHECK(STREQ(p.commands[0].argv[3], "c\"d"));
+    CHECK(STREQ(p.commands[0].argv[4], "e$X"));
+    CHECK(STREQ(p.commands[0].argv[5], "f\\g"));    /* '...' 안의 \ 는 그대로 */
+    free_pipeline(&p);
+}
+
+static void test_positional(void)
+{
+    char line[] = "echo $0 [$1]";
+    Pipeline p;
+
+    printf("[positional] %s\n", line);
+    CHECK(parse_line(line, &p) == 0);
+    CHECK(STREQ(p.commands[0].argv[1], "MiniShell"));
+    CHECK(STREQ(p.commands[0].argv[2], "[]"));
+    free_pipeline(&p);
+}
+
+static void test_ambiguous_redirect(void)
+{
+    char line[] = "echo hi > $MS_NONE";
+    char ok[]   = "echo hi > \"$MS_NONE\"x";
+    Pipeline p;
+
+    unsetenv("MS_NONE");
+    printf("[ambiguous redirect] %s\n", line);
+    CHECK(parse_line(line, &p) == -1);
+    CHECK(parse_line(ok, &p) == 0);
+    CHECK(STREQ(p.commands[0].output_file, "x"));
+    free_pipeline(&p);
+}
+
 static void test_limits(void)
 {
     char line[MAX_LINE];
@@ -233,6 +279,120 @@ static void test_limits(void)
     CHECK(ret == 0 && p.command_count == MAX_COMMANDS);
     if (ret == 0)
         free_pipeline(&p);
+}
+
+/* ---------- 명령 목록 (; && ||) ---------- */
+
+static void test_list(void)
+{
+    char line[] = "make && ./run || echo 'fail; really' ; ls | wc -l & sleep 1";
+    CommandList l;
+
+    printf("[list] %s\n", line);
+    CHECK(parse_list(line, &l) == 0);
+    CHECK(l.count == 5);
+    CHECK(STREQ(l.items[0].text, "make")         && l.items[0].cond == RUN_ALWAYS);
+    CHECK(STREQ(l.items[1].text, "./run")        && l.items[1].cond == RUN_IF_SUCCESS);
+    CHECK(STREQ(l.items[2].text, "echo 'fail; really'") && l.items[2].cond == RUN_IF_FAILURE);
+    CHECK(STREQ(l.items[3].text, "ls | wc -l &") && l.items[3].cond == RUN_ALWAYS);
+    CHECK(STREQ(l.items[4].text, "sleep 1")      && l.items[4].cond == RUN_ALWAYS);
+}
+
+static void test_list_trailing(void)
+{
+    char a[] = "ls ;";
+    char b[] = "sleep 1 &";
+    char c[] = "echo a;echo b&&echo c||echo d";
+    CommandList l;
+
+    printf("[list trailing / no spaces]\n");
+    CHECK(parse_list(a, &l) == 0 && l.count == 1 && STREQ(l.items[0].text, "ls"));
+    CHECK(parse_list(b, &l) == 0 && l.count == 1 && STREQ(l.items[0].text, "sleep 1 &"));
+    CHECK(parse_list(c, &l) == 0 && l.count == 4);
+    CHECK(STREQ(l.items[2].text, "echo c") && l.items[2].cond == RUN_IF_SUCCESS);
+    CHECK(STREQ(l.items[3].text, "echo d") && l.items[3].cond == RUN_IF_FAILURE);
+}
+
+static void test_list_errors(void)
+{
+    const char *bad[] = { "; ls", "ls ;;", "ls &&", "ls ||", "&& ls", "ls && || pwd",
+                          "ls & & pwd", "ls | && pwd", "ls ; | wc" };
+
+    printf("[list syntax errors]\n");
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char line[MAX_LINE];
+        CommandList l;
+        strcpy(line, bad[i]);
+        int ret = parse_list(line, &l);
+        if (ret != -1)
+            printf("  expected syntax error: \"%s\"\n", bad[i]);
+        CHECK(ret == -1);
+    }
+}
+
+static void test_list_single_parse_line(void)
+{
+    char line[] = "ls ; pwd";
+    Pipeline p;
+
+    printf("[parse_line rejects ;]\n");
+    CHECK(parse_line(line, &p) == -1);   /* 파이프라인 하나만 받는 함수 */
+}
+
+/* ---------- 와일드카드 ---------- */
+
+static void touch(const char *name)
+{
+    int fd = open(name, O_WRONLY | O_CREAT, 0644);
+    if (fd >= 0)
+        close(fd);
+}
+
+static void test_glob(void)
+{
+    char tmpl[] = "/tmp/ms_glob_XXXXXX";
+    char cwd[1024];
+    Pipeline p;
+
+    printf("[glob]\n");
+    if (getcwd(cwd, sizeof(cwd)) == NULL || mkdtemp(tmpl) == NULL || chdir(tmpl) < 0) {
+        CHECK(!"temp dir");
+        return;
+    }
+    touch("b.txt"); touch("a.txt"); touch("c.log"); touch("x1"); touch("x2"); touch(".hidden.txt");
+
+    char l1[] = "ls *.txt";
+    CHECK(parse_line(l1, &p) == 0);
+    CHECK(p.commands[0].argc == 3);                     /* 알파벳 순, 숨김 파일 제외 */
+    CHECK(STREQ(p.commands[0].argv[1], "a.txt") && STREQ(p.commands[0].argv[2], "b.txt"));
+    free_pipeline(&p);
+
+    char l2[] = "echo x? [ab].txt";
+    CHECK(parse_line(l2, &p) == 0);
+    CHECK(p.commands[0].argc == 5);
+    CHECK(STREQ(p.commands[0].argv[1], "x1") && STREQ(p.commands[0].argv[3], "a.txt"));
+    free_pipeline(&p);
+
+    char l3[] = "echo *.none '*.txt' \"*\".txt \\*.txt";
+    CHECK(parse_line(l3, &p) == 0);
+    CHECK(p.commands[0].argc == 5);                     /* 일치 없음, 따옴표, \ → 글자 그대로 */
+    CHECK(STREQ(p.commands[0].argv[1], "*.none"));
+    CHECK(STREQ(p.commands[0].argv[2], "*.txt"));
+    CHECK(STREQ(p.commands[0].argv[3], "*.txt"));
+    CHECK(STREQ(p.commands[0].argv[4], "*.txt"));
+    free_pipeline(&p);
+
+    char l4[] = "cat < *.log";                         /* 하나만 일치 → 허용 */
+    CHECK(parse_line(l4, &p) == 0);
+    CHECK(STREQ(p.commands[0].input_file, "c.log"));
+    free_pipeline(&p);
+
+    char l5[] = "echo hi > *.txt";                     /* 둘 이상 일치 → ambiguous redirect */
+    CHECK(parse_line(l5, &p) == -1);
+
+    unlink("a.txt"); unlink("b.txt"); unlink("c.log"); unlink("x1"); unlink("x2"); unlink(".hidden.txt");
+    if (chdir(cwd) < 0 || rmdir(tmpl) < 0)
+        CHECK(!"cleanup");
 }
 
 static void test_syntax_errors(void)
@@ -270,8 +430,16 @@ int main(void)
     test_stderr_vs_arg2();
     test_quotes();
     test_variables();
+    test_backslash();
+    test_positional();
+    test_ambiguous_redirect();
     test_limits();
     test_syntax_errors();
+    test_list();
+    test_list_trailing();
+    test_list_errors();
+    test_list_single_parse_line();
+    test_glob();
 
     printf("\nparser: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
