@@ -211,13 +211,19 @@ int jobs_confirm_exit(void)
         return 0;
     }
 
-    /* 두 번째 exit: 남은 작업에 SIGHUP. 멈춘 작업은 SIGCONT로 깨워야 SIGHUP을 처리한다 (lecture8) */
+    jobs_hangup_all();         /* 두 번째 exit: 남은 작업 정리 */
+    return 1;
+}
+
+/* 시그널 핸들러에서도 불리므로 kill()만 쓴다.
+ * 멈춘 작업은 SIGCONT로 깨워야 SIGHUP을 처리한다 (lecture8) */
+void jobs_hangup_all(void)
+{
     for (int i = 0; i < MAX_JOBS; i++)
-        if (jobs[i].id != 0) {
+        if (jobs[i].id != 0 && jobs[i].state != JOB_DONE && jobs[i].pgid > 0) { /* pgid 0이면 kill(0)이 쉘 자신의 그룹에 간다 */
             kill(-jobs[i].pgid, SIGHUP);
             kill(-jobs[i].pgid, SIGCONT);
         }
-    return 1;
 }
 
 void jobs_cancel_exit(void)

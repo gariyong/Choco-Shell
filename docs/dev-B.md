@@ -28,7 +28,7 @@
 | 10 | 좀비 프로세스 방지 | F10 | `jobs.c` `check_jobs()`, `reap_jobs()` | 완료 |
 | 11 | `jobs` 명령어 | F11 | `jobs.c` `print_jobs()` | 완료 |
 | 12 | `fg`, `bg`, Ctrl+Z 작업 제어 (추가) | F12 | `jobs.c` `fg_job()`, `bg_job()`, `process.c` | 완료 |
-| 13 | 프로세스 실행 및 종료 단위 테스트 | F22 | `tests/test_process.sh`, `tests/test_b_*.sh` | 완료 (14 + 31개) |
+| 13 | 프로세스 실행 및 종료 단위 테스트 | F22 | `tests/test_process.sh`, `tests/test_b_*.sh` | 완료 (14 + 33개) |
 | 14 | 백그라운드 작업 완료 즉시 알림 (차별 기능) | X3 | `jobs.c` `notify_jobs()` | 완료 (#12) |
 | 15 | 끝나지 않은 작업이 있으면 종료 전 확인 (차별 기능) | X4 | `jobs.c` `jobs_confirm_exit()` | 완료 (#11, #14) |
 | 16 | 파이프 단계별 결과 알림 (차별 기능) | X5 | `status.c` `explain_pipeline()` | 완료 (#10) |
@@ -75,6 +75,7 @@ execute_pipeline(p)
 |---|---|---|
 | `SIGINT` (Ctrl+C) | 핸들러: A의 `prompt_on_sigint()` (줄바꿈, 입력 대기 중이면 프롬프트 다시 출력). 줄 편집기 사용 중에는 Ctrl+C가 글자로 들어와 A가 처리 | 기본값 (종료) |
 | `SIGCHLD` | 핸들러: `check_jobs()`로 끝난 후경 작업 회수 → `notify_jobs()`로 바로 알림 | 기본값 |
+| `SIGHUP` (터미널 닫힘) | 핸들러: `jobs_hangup_all()`로 남은 작업에 SIGHUP(+SIGCONT)을 보낸 뒤 기본 동작으로 종료 | 기본값 |
 | `SIGTSTP` (Ctrl+Z) | 무시 | 기본값 (정지) |
 | `SIGQUIT`, `SIGTTIN`, `SIGTTOU` | 무시 | 기본값 |
 
@@ -151,6 +152,7 @@ MiniShell$ exit
 - `jobs_confirm_exit()`: 남은 작업이 있으면 처음에는 목록을 보여 주고 막는다. 바로 다음에 다시 부르면 남은 작업의 프로세스 그룹에 `SIGHUP`을 보내고 종료를 허락한다. 멈춘 작업은 `SIGCONT`로 깨워야 `SIGHUP`을 처리하므로 함께 보낸다.
 - `exit`(B의 `executor.c`)와 Ctrl+D(A의 `main.c`) 모두 이 함수를 쓴다. 중간에 다른 명령을 실행하면(`jobs_cancel_exit()`) 다음 종료 때 다시 확인한다.
 - 막힌 `exit`는 `$?`를 바꾸지 않는다. 그래서 이어서 친 `exit`는 직전 명령의 종료 코드로 끝난다.
+- 터미널 창을 닫거나 파일 탐색 패널(C)이 꺼져 쉘이 SIGHUP을 받으면, 확인 없이 남은 작업에 SIGHUP을 보내고 끝난다(`jobs_hangup_all()`, bash와 같음). 그냥 죽으면 백그라운드 작업이 주인 없이 계속 남기 때문이다.
 - 터미널에서 쓸 때만 동작한다. 스크립트처럼 파이프로 입력하면 bash처럼 바로 끝난다.
 
 ### ③ 파이프 단계별 결과 알림 (#10)
@@ -215,6 +217,7 @@ sh tests/test_process.sh          # B 테스트 전체 (끝에서 tests/test_b_*
 | `tests/test_process.sh` | 14 | 외부 명령, 전경·후경, jobs, 좀비, Ctrl+C, Ctrl+Z·fg·bg, 전경 명령의 터미널 입력 |
 | `tests/test_b_job_notify.sh` | 6 | ① 완료 즉시 알림 (전경 실행 중, 프롬프트 대기 중, 실패·시그널, 한 번만) |
 | `tests/test_b_exit_guard.sh` | 9 | ② 종료 전 확인 (실행 중·멈춘 작업, 다시 확인, SIGHUP 정리, 종료 코드 유지) |
+| `tests/test_b_hangup.sh` | 2 | 터미널이 닫힐 때(SIGHUP) 남은 작업 정리 (일반 모드, 파일 탐색 패널 모드) |
 | `tests/test_b_pipe_status.sh` | 7 | ③ 파이프 단계별 결과 |
 | `tests/test_b_exit_reason.sh` | 9 | ④ 종료 이유 설명과 `why` |
 
