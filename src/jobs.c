@@ -11,6 +11,7 @@
 #include "process.h"
 #include "signal_handler.h"
 #include "jobs.h"
+#include "status.h"
 
 static Job jobs[MAX_JOBS];
 
@@ -109,7 +110,7 @@ static Job *pick_job(char **argv, const char *name)
 int fg_job(char **argv)
 {
     sigset_t old;
-    int      status, stopped;
+    int      status, stopped, raw;
     Job     *j;
 
     block_sigchld(&old);
@@ -123,13 +124,14 @@ int fg_job(char **argv)
     printf("%s\n", j->cmdline);
     fflush(stdout);
     kill(-j->pgid, SIGCONT);     /* 멈춰 있으면 다시 실행 */
-    status = wait_children(j->pgid, 0, &stopped);
+    status = wait_children(j->pgid, NULL, 1, &raw, &stopped);
 
     block_sigchld(&old);
     if (stopped) {
         j->state = JOB_STOPPED;
         print_stopped(j);
     } else {
+        explain_signal(j->cmdline, raw);
         j->id = 0;
     }
     sigprocmask(SIG_SETMASK, &old, NULL);

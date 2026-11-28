@@ -13,6 +13,7 @@
 #include "redirect.h"
 #include "pipeline.h"
 #include "signal_handler.h"
+#include "status.h"
 
 pid_t spawn_command(Pipeline *p, int pipes[][2], int index, pid_t pgid)
 {
@@ -52,7 +53,7 @@ pid_t spawn_command(Pipeline *p, int pipes[][2], int index, pid_t pgid)
     _exit(err == ENOENT ? 127 : 126);
 }
 
-int wait_children(pid_t pgid, pid_t last, int *stopped)
+int wait_children(pid_t pgid, const pid_t *pids, int n, int *raw, int *stopped)
 {
     int   status = 0;
     int   interrupted = 0;
@@ -60,6 +61,8 @@ int wait_children(pid_t pgid, pid_t last, int *stopped)
     pid_t r;
 
     *stopped = 0;
+    for (int i = 0; i < n; i++)
+        raw[i] = -1;
     if (job_control)
         tcsetpgrp(STDIN_FILENO, pgid);
     /* 그룹의 프로세스가 모두 회수되면(ECHILD) 끝난다 */
@@ -73,8 +76,16 @@ int wait_children(pid_t pgid, pid_t last, int *stopped)
         }
         if (WIFSIGNALED(st) && WTERMSIG(st) == SIGINT)
             interrupted = 1;
-        if (last == 0 || r == last)
-            status = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+        if (pids == NULL) {          /* 어느 단계인지 모르면 마지막으로 회수된 것 */
+            raw[0] = st;
+            status = exit_code(st);
+        }
+        for (int i = 0; pids && i < n; i++)
+            if (pids[i] == r) {
+                raw[i] = st;
+                if (i == n - 1)
+                    status = exit_code(st);
+            }
     }
     if (job_control) {
         tcsetpgrp(STDIN_FILENO, getpgrp());   /* 쉘이 터미널을 다시 가져온다 */
