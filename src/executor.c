@@ -56,7 +56,7 @@ int execute_pipeline(Pipeline *p)
 
     /* 끝나지 않은 작업이 있으면 exit를 한 번 막고 알려 준다 (추가 기능: 종료 전 확인) */
     if (is_exit && !jobs_confirm_exit())
-        return 1;
+        return g_last_status;   /* $?를 바꾸지 않아야 이어서 친 exit가 원래 종료 코드로 끝난다 */
     if (!is_exit)
         jobs_cancel_exit();
 
