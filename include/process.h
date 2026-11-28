@@ -16,9 +16,10 @@ pid_t spawn_command(Pipeline *p, int pipes[][2], int index, pid_t pgid);
 
 /*
  * 전경 작업(프로세스 그룹 pgid)에 터미널을 넘기고 끝나거나 멈출 때까지 기다린다.
- * 마지막 명령(last, 0이면 마지막으로 회수된 프로세스)의 종료 상태를 반환한다.
- * Ctrl+Z로 멈추면 *stopped = 1, 반환값은 128 + 시그널 번호.
+ * raw[i]에는 pids[i]의 waitpid 상태값이 들어간다 (회수 못 했으면 -1).
+ * pids가 NULL이면(fg로 재개한 작업) raw[0]에 마지막으로 회수된 프로세스의 상태값이 들어간다.
+ * 반환값: 마지막 명령의 종료 상태. Ctrl+Z로 멈추면 *stopped = 1, 반환값은 128 + 시그널 번호.
  */
-int wait_children(pid_t pgid, pid_t last, int *stopped);
+int wait_children(pid_t pgid, const pid_t *pids, int n, int *raw, int *stopped);
 
 #endif

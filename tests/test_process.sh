@@ -144,3 +144,9 @@ for line in $(echo "$py_out" | grep -nE '^(ok|FAIL) ' | cut -d: -f1); do
 done
 
 finish "process"
+st=$?
+# B 추가 기능 테스트 (tests/test_b_*.sh)
+for t in tests/test_b_*.sh; do
+    [ -f "$t" ] && { sh "$t" || st=1; }
+done
+exit $st

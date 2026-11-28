@@ -13,6 +13,7 @@
 #include "pipeline.h"
 #include "signal_handler.h"
 #include "jobs.h"
+#include "status.h"
 
 /* 단독 내장 명령어를 쉘에서 실행한다. 리다이렉션이 있으면(pwd > out.txt) 표준 입출력을 저장했다가 되돌린다. */
 static int run_builtin_here(Command *cmd)
@@ -44,7 +45,9 @@ static int run_builtin_here(Command *cmd)
 int execute_pipeline(Pipeline *p)
 {
     int      pipes[MAX_COMMANDS - 1][2];
-    pid_t    pgid = 0, last = 0;
+    pid_t    pids[MAX_COMMANDS];
+    int      raw[MAX_COMMANDS];
+    pid_t    pgid = 0;
     int      n = 0, status, stopped;
     sigset_t old;
     Command *first = &p->commands[0];
@@ -55,6 +58,8 @@ int execute_pipeline(Pipeline *p)
             return fg_job(first->argv);
         if (strcmp(first->argv[0], "bg") == 0)
             return bg_job(first->argv);
+        if (strcmp(first->argv[0], "why") == 0)   /* 종료 코드 설명 (추가 기능) */
+            return why_builtin(first->argv);
         /* 단독 내장 명령어: fork 없이 쉘에서 직접 실행 (cd, export가 쉘 상태를 바꿔야 하므로) */
         if (is_builtin(first))
             return run_builtin_here(first);
@@ -69,7 +74,7 @@ int execute_pipeline(Pipeline *p)
         pid_t pid = spawn_command(p, pipes, n, pgid);
         if (pid < 0)
             break;
-        last = pid;
+        pids[n] = pid;
         if (pgid == 0)
             pgid = pid;    /* 첫 명령이 작업의 프로세스 그룹 리더 */
     }
@@ -93,9 +98,12 @@ int execute_pipeline(Pipeline *p)
     }
 
     for (;;) {
-        status = wait_children(pgid, n == p->command_count ? last : 0, &stopped);
-        if (!stopped)
+        status = wait_children(pgid, pids, n, raw, &stopped);
+        if (!stopped) {
+            for (int i = 0; i < n; i++)   /* 시그널로 끝난 명령은 이유를 알려 준다 */
+                explain_signal(p->commands[i].argv[0], raw[i]);
             break;
+        }
         block_sigchld(&old);   /* Ctrl+Z로 멈춤: 작업 목록에 Stopped로 등록 */
         int id = add_job(pgid, p, JOB_STOPPED);
         sigprocmask(SIG_SETMASK, &old, NULL);
