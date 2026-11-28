@@ -18,6 +18,56 @@ make clean
 > WSL(Ubuntu)에서 `sudo apt install build-essential` 후 빌드하거나, 학교 리눅스 서버를 사용하세요.
 > `.gitattributes`가 줄바꿈을 LF로 고정하므로 Windows에서 커밋해도 유닉스에서 그대로 실행됩니다.
 
+## 학교 서버에 올려서 빌드하기
+
+학교 서버는 **Solaris 11.3 (SunOS 5.11)** 입니다. 리눅스와 달리 `make` 대신 `gmake`를 쓰고, `cc`는 없고 `gcc`만 있습니다.
+Makefile이 SunOS를 알아서 감지해 `gcc -std=gnu99 -D__EXTENSIONS__`로 빌드하므로 옵션을 따로 줄 필요는 없습니다.
+
+아래에서 `<학번>`, `<서버주소>`는 각자 계정으로 바꿔 쓰세요. SSH 포트는 `22607`입니다.
+
+### 1. 서버에 폴더 만들기 (PuTTY로 접속한 서버에서)
+
+```sh
+mkdir -p ~/Choco-Shell
+```
+
+### 2. 내 PC에서 파일 올리기 (PuTTY 창이 아니라 **PC의 명령 프롬프트(cmd)/PowerShell**에서)
+
+빌드에 필요한 것은 `src`, `include`, `Makefile` 세 가지입니다. 레포 폴더(Choco-Shell)로 이동한 뒤 실행합니다.
+
+```bat
+:: PuTTY에 들어 있는 pscp 사용
+pscp -P 22607 -r src include Makefile <학번>@<서버주소>:Choco-Shell/
+
+:: 또는 Windows 기본 scp 사용 (서버가 오래된 ssh-rsa 키를 써서 옵션이 필요)
+scp -P 22607 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -r src include Makefile <학번>@<서버주소>:Choco-Shell/
+```
+
+테스트까지 돌리려면 `tests`도 같이 올립니다. 다시 올릴 때는 바뀐 파일만 올려도 됩니다.
+
+### 3. 서버에서 빌드하고 실행
+
+```sh
+cd ~/Choco-Shell
+gmake clean && gmake      # ./minishell 생성
+./minishell               # 오른쪽 탐색 패널과 함께 실행
+./minishell --plain       # 패널 없이 실행
+```
+
+리눅스나 WSL에서는 같은 과정을 `make`로 하면 됩니다.
+
+### 문제가 생기면
+
+| 증상 | 원인과 해결 |
+|---|---|
+| `make: cc: Command not found` / `make: not found` | Solaris에는 `cc`가 없습니다. `make` 대신 `gmake`를 쓰세요. Makefile이 자동으로 `gcc`를 고릅니다. |
+| `feature_tests.h: #error "Compiler or options invalid for pre-UNIX 03 ..."` | 예전 소스나 `gmake CFLAGS=...`처럼 옵션을 직접 준 경우입니다. 최신 `src`, `include`, `Makefile`을 다시 올리고 옵션 없이 `gmake`만 실행하세요. |
+| `shell.h: No such file or directory` | `include` 폴더를 올리지 않았습니다. 2번을 다시 하세요. |
+| `no matching host key type found` / `Unable to negotiate` | scp에 `-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa`를 붙이거나 pscp를 쓰세요. |
+| `ssh: connect ... port 22: Connection refused` | 포트 옵션이 빠졌습니다. pscp/scp는 대문자 `-P 22607`입니다. |
+| `./minishell: No such file or directory` | 빌드가 실패해서 실행 파일이 없습니다. `gmake` 출력의 첫 번째 error를 확인하세요. |
+| 창 크기를 바꾸면 화면이 깨짐 | 최신 코드로 다시 빌드하세요. 그래도 깨지면 `Ctrl+L`로 다시 그리거나 `--plain`으로 실행하세요. |
+
 ## 파일 구조
 
 | 경로 | 역할 | 담당 |
