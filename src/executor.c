@@ -102,6 +102,7 @@ int execute_pipeline(Pipeline *p)
         if (!stopped) {
             for (int i = 0; i < n; i++)   /* 시그널로 끝난 명령은 이유를 알려 준다 */
                 explain_signal(p->commands[i].argv[0], raw[i]);
+            explain_pipeline(p, raw, n);  /* 파이프 중간 단계 실패 알림 */
             break;
         }
         block_sigchld(&old);   /* Ctrl+Z로 멈춤: 작업 목록에 Stopped로 등록 */

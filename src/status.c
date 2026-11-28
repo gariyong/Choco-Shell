@@ -72,6 +72,46 @@ void explain_signal(const char *who, int raw)
             signal_desc(sig), signal_name(sig), WCOREDUMP(raw) ? ", 코어 덤프" : "", 128 + sig);
 }
 
+/* 실패한 단계인가: 0이 아닌 종료 코드, 또는 SIGPIPE가 아닌 시그널 */
+static int stage_failed(int raw)
+{
+    if (raw < 0)
+        return 0;
+    if (WIFEXITED(raw))
+        return WEXITSTATUS(raw) != 0;
+    return WTERMSIG(raw) != SIGPIPE;
+}
+
+void explain_pipeline(const Pipeline *p, const int *raw, int n)
+{
+    int failed = 0;
+
+    for (int i = 0; i < n; i++) {
+        if (raw[i] >= 0 && WIFSIGNALED(raw[i]) && WTERMSIG(raw[i]) == SIGINT)
+            return;                          /* Ctrl+C로 사용자가 멈춘 것이면 알리지 않는다 */
+        if (i < n - 1 && stage_failed(raw[i]))
+            failed = 1;                      /* 마지막 단계의 실패는 $?로 이미 보인다 */
+    }
+    if (n < 2 || !failed)
+        return;
+
+    fprintf(stderr, "%s: 파이프 결과:", SHELL_NAME);
+    for (int i = 0; i < n; i++) {
+        int r = raw[i];
+
+        fprintf(stderr, "%s %d단계 %s ", i ? " |" : "", i + 1, p->commands[i].argv[0]);
+        if (r < 0)
+            fprintf(stderr, "확인 못 함");
+        else if (WIFEXITED(r))
+            fprintf(stderr, WEXITSTATUS(r) ? "실패(%d)" : "성공(%d)", WEXITSTATUS(r));
+        else if (WTERMSIG(r) == SIGPIPE)
+            fprintf(stderr, "정리됨(SIGPIPE)");
+        else
+            fprintf(stderr, "%s(%d)", signal_name(WTERMSIG(r)), 128 + WTERMSIG(r));
+    }
+    fputc('\n', stderr);
+}
+
 int why_builtin(char **argv)
 {
     int   code = g_last_status;
