@@ -7,6 +7,9 @@
  *                    → WORD(ls) WORD(-l) PIPE WORD(grep) WORD(a b) OUT WORD(out) BG END
  *   2단계 파서        토큰 배열 → Pipeline 구조체
  *
+ * 한 줄에 ; && || 로 여러 파이프라인을 이어 쓰면 parse_list()가 먼저 파이프라인 단위로 나누고,
+ * 각 파이프라인은 실행 직전에 parse_line()이 분석한다. (맨 아래 "명령 목록" 참고)
+ *
  * 2단계는 LL(1) 재귀 하강(top-down) 파서다. 토큰 하나만 미리 보면(peek) 다음 규칙이 정해진다.
  *
  *   문법 (좌재귀를 제거하고 반복으로 바꾼 형태)
@@ -24,6 +27,7 @@
  *   합성 속성: 아래에서 위로 올라오는 반환값(0 = 성공, -1 = 문법 오류)과 command_count
  */
 #include <ctype.h>
+#include <glob.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,12 +47,17 @@ typedef enum {
     TOK_APPEND, /* >> */
     TOK_ERR,    /* 2> */
     TOK_BG,     /* &  */
+    TOK_SEMI,   /* ;  */
+    TOK_AND,    /* && */
+    TOK_OR,     /* || */
     TOK_END     /* 입력의 끝 (배열의 마지막 표시) */
 } TokenType;
 
 typedef struct {
     TokenType type;
-    char     *text; /* TOK_WORD일 때만 strdup한 문자열, 나머지는 NULL */
+    char     *text;  /* TOK_WORD일 때만 strdup한 문자열, 나머지는 NULL */
+    int       start; /* 원래 입력에서 이 토큰이 차지하는 위치 [start, end) */
+    int       end;   /* (명령 목록을 파이프라인 단위로 나눌 때 사용) */
 } Token;
 
 #define MAX_TOKENS (MAX_LINE + 1)
@@ -64,6 +73,9 @@ static const char *token_name(const Token *t)
     case TOK_APPEND: return ">>";
     case TOK_ERR:    return "2>";
     case TOK_BG:     return "&";
+    case TOK_SEMI:   return ";";
+    case TOK_AND:    return "&&";
+    case TOK_OR:     return "||";
     default:         return "newline";
     }
 }
@@ -100,27 +112,71 @@ static int sb_putc(StrBuf *sb, char c)
     return 0;
 }
 
-static int sb_puts(StrBuf *sb, const char *s)
+/* glob 패턴에서 특별한 의미를 가지는 문자 */
+static int is_glob_char(char c)
+{
+    return c == '*' || c == '?' || c == '[';
+}
+
+/* 단어 하나를 만들 때 쓰는 두 버퍼
+ *   lit : 실제 글자 그대로 (와일드카드가 아니거나 일치하는 파일이 없을 때 쓰는 값)
+ *   pat : glob()에 넘길 패턴. 따옴표 안이나 \ 뒤의 * ? [ 는 \로 막아 글자로 취급한다. */
+typedef struct {
+    StrBuf lit;
+    StrBuf pat;
+    int    has_glob; /* 따옴표 밖의 * ? [ 가 있으면 1 */
+} Word;
+
+/* 따옴표 밖의 글자: 와일드카드 문자는 패턴으로 살린다 */
+static int word_raw(Word *w, char c)
+{
+    if (is_glob_char(c))
+        w->has_glob = 1;
+    if (sb_putc(&w->lit, c) < 0)
+        return -1;
+    if (c == '\\' && sb_putc(&w->pat, '\\') < 0)
+        return -1;
+    return sb_putc(&w->pat, c);
+}
+
+/* 따옴표 안, \ 뒤, 변수 치환 결과의 글자: 항상 글자 그대로 */
+static int word_lit(Word *w, char c)
+{
+    if (sb_putc(&w->lit, c) < 0)
+        return -1;
+    if ((is_glob_char(c) || c == '\\') && sb_putc(&w->pat, '\\') < 0)
+        return -1;
+    return sb_putc(&w->pat, c);
+}
+
+static int word_lits(Word *w, const char *s)
 {
     for (; *s; s++)
-        if (sb_putc(sb, *s) < 0)
+        if (word_lit(w, *s) < 0)
             return -1;
     return 0;
+}
+
+static void word_free(Word *w)
+{
+    free(w->lit.buf);
+    free(w->pat.buf);
 }
 
 /* 쉘 연산자의 시작 문자인지 (따옴표 밖에서만 의미가 있다) */
 static int is_operator_char(char c)
 {
-    return c == '|' || c == '<' || c == '>' || c == '&';
+    return c == '|' || c == '<' || c == '>' || c == '&' || c == ';';
 }
 
 /*
  * *pp가 '$'를 가리킬 때 변수를 치환해 sb에 붙이고 *pp를 변수 이름 뒤로 옮긴다. (F20)
  *   $?     → 마지막 종료 상태 (g_last_status)
+ *   $0     → 쉘 이름, $1~$9 → 빈 문자열
  *   $NAME  → getenv("NAME"), 없으면 빈 문자열
  *   $ 뒤에 이름이 없으면 '$' 글자 그대로
  */
-static int expand_variable(const char **pp, StrBuf *sb)
+static int expand_variable(const char **pp, Word *w)
 {
     const char *p = *pp + 1; /* '$' 다음 */
     char        name[MAX_LINE];
@@ -131,12 +187,17 @@ static int expand_variable(const char **pp, StrBuf *sb)
         char num[16];
         snprintf(num, sizeof(num), "%d", g_last_status);
         *pp = p + 1;
-        return sb_puts(sb, num);
+        return word_lits(w, num);
+    }
+
+    if (isdigit((unsigned char)*p)) {      /* $0 = 쉘 이름, $1~$9 = 위치 인자(없으므로 빈 문자열) */
+        *pp = p + 1;
+        return *p == '0' ? word_lits(w, SHELL_NAME) : 0;
     }
 
     if (!(isalpha((unsigned char)*p) || *p == '_')) {
         *pp = p;
-        return sb_putc(sb, '$');
+        return word_lit(w, '$');
     }
 
     while ((isalnum((unsigned char)*p) || *p == '_') && n < sizeof(name) - 1)
@@ -145,7 +206,49 @@ static int expand_variable(const char **pp, StrBuf *sb)
     *pp = p;
 
     value = getenv(name);
-    return value ? sb_puts(sb, value) : 0;
+    return value ? word_lits(w, value) : 0;
+}
+
+/*
+ * 와일드카드 확장 (glob: <glob.h>)
+ *   "*.txt" → 현재 디렉터리에서 일치하는 파일 이름들(알파벳 순)을 각각 WORD 토큰으로 추가한다.
+ *   일치하는 파일이 없으면 bash처럼 원래 글자("*.txt") 그대로 둔다.
+ *   리다이렉션 대상(> *.txt)은 일치하는 파일이 하나일 때만 허용한다.
+ * 반환값: 추가한 뒤의 토큰 개수, 오류면 -1
+ */
+static int add_word_tokens(Token *toks, int n, Word *w)
+{
+    glob_t g;
+    int    after_redir = n > 0 && toks[n - 1].type >= TOK_IN && toks[n - 1].type <= TOK_ERR;
+
+    if (w->has_glob && glob(w->pat.buf, 0, NULL, &g) == 0) {
+        if (after_redir && g.gl_pathc > 1) {
+            shell_error("%s: ambiguous redirect", w->lit.buf);
+            globfree(&g);
+            return -1;
+        }
+        for (size_t i = 0; i < g.gl_pathc; i++) {
+            char *name;
+            if (n >= MAX_TOKENS - 1) {
+                shell_error("too many tokens (wildcard matched too many files)");
+                globfree(&g);
+                return -1;
+            }
+            if ((name = strdup(g.gl_pathv[i])) == NULL) {
+                shell_perror("strdup");
+                globfree(&g);
+                return -1;
+            }
+            toks[n++] = (Token){ TOK_WORD, name, 0, 0 };
+        }
+        globfree(&g);
+        return n;
+    }
+
+    /* 와일드카드가 없거나 일치하는 파일이 없으면 글자 그대로 */
+    toks[n++] = (Token){ TOK_WORD, w->lit.buf, 0, 0 };
+    w->lit.buf = NULL;                             /* 소유권을 토큰으로 옮김 */
+    return n;
 }
 
 /*
@@ -155,7 +258,8 @@ static int expand_variable(const char **pp, StrBuf *sb)
 static int tokenize(const char *line, Token *toks)
 {
     const char *p = line;
-    int         n = 0;
+    const char *tstart;
+    int         n = 0, first;
 
     for (;;) {
         while (*p == ' ' || *p == '\t')
@@ -167,30 +271,28 @@ static int tokenize(const char *line, Token *toks)
             shell_error("too many tokens");
             goto fail;
         }
+        first = n;
+        tstart = p;
 
-        /* ---- 연산자 ---- */
-        if (p[0] == '2' && p[1] == '>') {         /* 단어 시작이 "2>" 이면 표준 오류 */
-            toks[n++] = (Token){ TOK_ERR, NULL };
-            p += 2;
-            continue;
-        }
-        if (p[0] == '>' && p[1] == '>') {
-            toks[n++] = (Token){ TOK_APPEND, NULL };
-            p += 2;
-            continue;
-        }
-        if (*p == '>') { toks[n++] = (Token){ TOK_OUT,  NULL }; p++; continue; }
-        if (*p == '<') { toks[n++] = (Token){ TOK_IN,   NULL }; p++; continue; }
-        if (*p == '|') { toks[n++] = (Token){ TOK_PIPE, NULL }; p++; continue; }
-        if (*p == '&') { toks[n++] = (Token){ TOK_BG,   NULL }; p++; continue; }
+        /* ---- 연산자 (두 글자짜리를 먼저 확인) ---- */
+        if (p[0] == '2' && p[1] == '>') { toks[n++] = (Token){ TOK_ERR,    NULL, 0, 0 }; p += 2; goto next; }
+        if (p[0] == '>' && p[1] == '>') { toks[n++] = (Token){ TOK_APPEND, NULL, 0, 0 }; p += 2; goto next; }
+        if (p[0] == '&' && p[1] == '&') { toks[n++] = (Token){ TOK_AND,    NULL, 0, 0 }; p += 2; goto next; }
+        if (p[0] == '|' && p[1] == '|') { toks[n++] = (Token){ TOK_OR,     NULL, 0, 0 }; p += 2; goto next; }
+        if (*p == '>') { toks[n++] = (Token){ TOK_OUT,  NULL, 0, 0 }; p++; goto next; }
+        if (*p == '<') { toks[n++] = (Token){ TOK_IN,   NULL, 0, 0 }; p++; goto next; }
+        if (*p == '|') { toks[n++] = (Token){ TOK_PIPE, NULL, 0, 0 }; p++; goto next; }
+        if (*p == '&') { toks[n++] = (Token){ TOK_BG,   NULL, 0, 0 }; p++; goto next; }
+        if (*p == ';') { toks[n++] = (Token){ TOK_SEMI, NULL, 0, 0 }; p++; goto next; }
 
         /* ---- 단어: 공백이나 (따옴표 밖의) 연산자가 나올 때까지 ---- */
-        StrBuf sb = { NULL, 0, 0 };
-        int    quoted = 0; /* 따옴표가 한 번이라도 있었으면 빈 문자열도 인자로 인정 ("") */
+        Word        w = { { NULL, 0, 0 }, { NULL, 0, 0 }, 0 };
+        int         quoted = 0; /* 따옴표가 한 번이라도 있었으면 빈 문자열도 인자로 인정 ("") */
+        const char *wstart = p; /* 오류 메시지용 원래 단어 시작 위치 */
 
         if (p[0] == '~' && (p[1] == '\0' || p[1] == '/' || p[1] == ' ' || p[1] == '\t')) {
             const char *home = getenv("HOME");     /* ~ → $HOME */
-            if (sb_puts(&sb, home ? home : "~") < 0)
+            if (word_lits(&w, home ? home : "~") < 0)
                 goto fail_word;
             p++;
         }
@@ -204,7 +306,7 @@ static int tokenize(const char *line, Token *toks)
                 }
                 quoted = 1;
                 for (p++; p < end; p++)
-                    if (sb_putc(&sb, *p) < 0)
+                    if (word_lit(&w, *p) < 0)
                         goto fail_word;
                 p++;                               /* 닫는 ' 건너뛰기 */
             } else if (*p == '"') {                /* "..." : $VAR만 치환 */
@@ -215,40 +317,68 @@ static int tokenize(const char *line, Token *toks)
                         shell_error("syntax error: unclosed quote '\"'");
                         goto fail_word;
                     }
-                    if (*p == '$') {
-                        if (expand_variable(&p, &sb) < 0)
+                    if (*p == '\\' && (p[1] == '"' || p[1] == '\\' || p[1] == '$')) {
+                        p++;                       /* "..." 안의 \" \\ \$ 는 그 글자 자체 */
+                        if (word_lit(&w, *p++) < 0)
                             goto fail_word;
-                    } else if (sb_putc(&sb, *p++) < 0) {
+                    } else if (*p == '$') {
+                        if (expand_variable(&p, &w) < 0)
+                            goto fail_word;
+                    } else if (word_lit(&w, *p++) < 0) {
                         goto fail_word;
                     }
                 }
                 p++;                               /* 닫는 " 건너뛰기 */
-            } else if (*p == '$') {                /* 따옴표 밖의 $VAR */
-                if (expand_variable(&p, &sb) < 0)
+            } else if (*p == '\\' && p[1] != '\0') { /* 따옴표 밖의 \x : x를 글자 그대로 (공백, 연산자 포함) */
+                quoted = 1;
+                p++;
+                if (word_lit(&w, *p++) < 0)
                     goto fail_word;
-            } else {
-                if (sb_putc(&sb, *p++) < 0)
+            } else if (*p == '$') {                /* 따옴표 밖의 $VAR */
+                if (expand_variable(&p, &w) < 0)
+                    goto fail_word;
+            } else {                               /* 일반 글자 (* ? [ 는 와일드카드) */
+                if (word_raw(&w, *p++) < 0)
                     goto fail_word;
             }
         }
 
-        if (sb.len == 0 && !quoted) {
+        if (w.lit.len == 0 && !quoted) {
             /* $UNDEFINED처럼 치환 결과가 비면 단어 자체가 없어진다 (bash와 동일) */
-            free(sb.buf);
-            continue;
+            word_free(&w);
+            if (n > 0 && toks[n - 1].type >= TOK_IN && toks[n - 1].type <= TOK_ERR) {
+                /* "echo hi > $NOPE" : 파일 이름이 사라졌으므로 bash처럼 알려 준다 */
+                shell_error("%.*s: ambiguous redirect", (int)(p - wstart), wstart);
+                goto fail;
+            }
+            goto next;
         }
-        if (sb.buf == NULL && sb_putc(&sb, '\0') < 0) /* "" → 빈 문자열 인자 */
-            goto fail_word;
-        sb.buf[sb.len] = '\0';
-        toks[n++] = (Token){ TOK_WORD, sb.buf };
+        if (w.lit.buf == NULL) {                   /* "" → 빈 문자열 인자 하나 */
+            if ((w.lit.buf = strdup("")) == NULL) {
+                shell_perror("strdup");
+                goto fail_word;
+            }
+        }
+
+        int r = add_word_tokens(toks, n, &w);
+        word_free(&w);
+        if (r < 0)
+            goto fail;
+        n = r;
+
+    next:                                          /* 이번에 만든 토큰들의 원래 위치 기록 */
+        for (int i = first; i < n; i++) {
+            toks[i].start = (int)(tstart - line);
+            toks[i].end   = (int)(p - line);
+        }
         continue;
 
     fail_word:
-        free(sb.buf);
+        word_free(&w);
         goto fail;
     }
 
-    toks[n] = (Token){ TOK_END, NULL };
+    toks[n] = (Token){ TOK_END, NULL, 0, 0 };
     return n;
 
 fail:
@@ -392,6 +522,74 @@ int parse_line(char *line, Pipeline *p)
 fail:
     free_tokens(toks, ntok);
     free_pipeline(p);
+    return -1;
+}
+
+/* ======================================================================
+ * 명령 목록: list → pipeline ( sep pipeline )* [ ';' | '&' ]
+ *            sep  → ';' | '&' | '&&' | '||'
+ * ====================================================================== */
+
+static int is_list_sep(TokenType t)
+{
+    return t == TOK_SEMI || t == TOK_AND || t == TOK_OR || t == TOK_BG;
+}
+
+int parse_list(char *line, CommandList *list)
+{
+    Token        toks[MAX_TOKENS];
+    int          ntok, i = 0;
+    RunCondition cond = RUN_ALWAYS;
+
+    memset(list, 0, sizeof(*list));
+    ntok = tokenize(line, toks);
+    if (ntok < 0)
+        return -1;
+
+    while (i < ntok) {
+        int first = i;
+
+        while (i < ntok && !is_list_sep(toks[i].type))
+            i++;                                   /* 파이프라인 하나의 토큰들 [first, i) */
+
+        if (i == first) {                          /* "; ls", "ls && && pwd", "&" */
+            syntax_error(&toks[i]);
+            goto fail;
+        }
+        if (list->count >= MAX_PIPELINES) {
+            shell_error("too many commands in list (max %d)", MAX_PIPELINES);
+            goto fail;
+        }
+
+        /* 원문에서 이 파이프라인 부분을 잘라 둔다. '&'는 parse_line이 background로 처리하도록 포함 */
+        int start = toks[first].start;
+        int end   = (i < ntok && toks[i].type == TOK_BG) ? toks[i].end : toks[i - 1].end;
+        ListItem *item = &list->items[list->count++];
+        snprintf(item->text, sizeof(item->text), "%.*s", end - start, line + start);
+        item->cond = cond;
+
+        if (i == ntok)
+            break;
+        TokenType sep = toks[i++].type;            /* 구분자 소비 */
+        cond = sep == TOK_AND ? RUN_IF_SUCCESS : sep == TOK_OR ? RUN_IF_FAILURE : RUN_ALWAYS;
+        if (i == ntok && (sep == TOK_AND || sep == TOK_OR)) {
+            syntax_error(&toks[i]);                /* "ls &&" : 뒤 명령이 없음 → 'newline' */
+            goto fail;
+        }
+    }
+    free_tokens(toks, ntok);
+
+    /* 각 파이프라인의 문법도 미리 검사한다 (실행 도중에 오류를 발견하지 않도록) */
+    for (int k = 0; k < list->count; k++) {
+        Pipeline p;
+        if (parse_line(list->items[k].text, &p) < 0)
+            return -1;
+        free_pipeline(&p);
+    }
+    return 0;
+
+fail:
+    free_tokens(toks, ntok);
     return -1;
 }
 

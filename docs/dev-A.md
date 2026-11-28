@@ -125,3 +125,26 @@ bg_opt   → & | ε
 | `ls & pwd` | `syntax error near unexpected token 'pwd'` |
 | `echo 'abc` | `syntax error: unclosed quote` |
 | 인자 65개 이상, 명령 17개 이상 | `too many arguments` / `too many commands` |
+
+## 추가 기능: 명령 이어 쓰기와 와일드카드
+
+**명령 목록** `parse_list()` (`include/parser.h`의 `CommandList`)
+```
+list → pipeline ( sep pipeline )* [ ';' | '&' ]
+sep  → ';' | '&' | '&&' | '||'
+```
+| 구분자 | 다음 파이프라인을 실행하는 조건 |
+|---|---|
+| `;`, `&` | 항상 (`&`는 앞 파이프라인을 백그라운드로) |
+| `&&` | 앞 명령이 성공(`$? == 0`)했을 때 |
+| `\|\|` | 앞 명령이 실패했을 때 |
+
+- `parse_list()`가 줄 전체의 문법을 먼저 검사하고 파이프라인 단위의 원문으로 나눈다.
+- `main.c`가 조건을 확인하며 차례로 실행하고, 각 파이프라인은 **실행 직전에** `parse_line()`으로 분석한다. 그래서 `false; echo $?`가 `1`을 출력한다.
+- Ctrl+C로 중단되면(상태 130) 나머지 명령은 실행하지 않는다.
+- 공통 구조체 `Command`, `Pipeline`과 B, C의 함수는 바꾸지 않았다.
+
+**와일드카드** `*`, `?`, `[...]` (`glob()`, `<glob.h>`)
+- 따옴표 밖의 `* ? [`가 있는 단어를 현재 디렉터리의 파일 이름들(알파벳 순)로 바꾼다. 숨김 파일은 `*`에 걸리지 않는다.
+- 일치하는 파일이 없으면 글자 그대로 둔다(bash와 동일). `'*.txt'`, `"*".txt`, `\*.txt`도 글자 그대로.
+- 리다이렉션 대상은 파일이 하나일 때만 허용하고, 여러 개면 `ambiguous redirect` 오류.

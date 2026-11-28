@@ -84,6 +84,8 @@ static int builtin_cd(char **argv)
         shell_error("cd: too many arguments");
         return 1;
     }
+    if (dir != NULL && dir[0] == '\0')
+        return 0;                          /* cd "" : bash처럼 이동하지 않고 성공 */
     if (dir == NULL) {
         dir = getenv("HOME");
         if (dir == NULL) {
@@ -155,10 +157,22 @@ static int builtin_exit(char **argv)
             shell_error("exit: too many arguments");
             return 1;                      /* bash처럼 종료하지 않음 */
         } else {
-            status = atoi(argv[1]) & 0xFF; /* 종료 상태는 0~255 */
+            char *end;
+            long  v;
+
+            errno = 0;
+            v = strtol(argv[1], &end, 10);
+            if (errno == ERANGE) {         /* long 범위를 넘는 수 */
+                shell_error("exit: %s: numeric argument required", argv[1]);
+                status = 2;
+            } else {
+                status = (int)(v & 0xFF);  /* 종료 상태는 0~255 */
+            }
         }
     }
     fflush(stdout);
+    if (getpid() != g_shell_pid)
+        _exit(status);   /* 파이프 안(자식)에서는 atexit(save_history)를 실행하지 않는다 */
     exit(status);
 }
 
@@ -168,7 +182,11 @@ static int builtin_help(char **argv)
     printf("%s 내장 명령어\n", SHELL_NAME);
     for (int i = 0; i < NBUILTINS; i++)
         printf("  %s\n", builtins[i].usage);
-    printf("연산자: |  <  >  >>  2>  &\n");
+    /* fg, bg는 B의 executor가 직접 처리하므로 표에는 없고 도움말에만 보여 준다 */
+    printf("  fg [%%n]       작업을 전경으로 (Ctrl+Z로 멈춘 작업 재개)\n");
+    printf("  bg [%%n]       멈춘 작업을 백그라운드에서 재개\n");
+    printf("연산자: |  <  >  >>  2>  &   이어 쓰기: ;  &&  ||\n");
+    printf("와일드카드: *  ?  [abc]   (예: ls *.txt)\n");
     printf("따옴표: '...' (그대로)  \"...\" ($VAR 치환)   변수: $HOME $? ~\n");
     return 0;
 }

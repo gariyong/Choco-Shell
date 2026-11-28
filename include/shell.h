@@ -52,6 +52,10 @@ typedef struct {
 /* 마지막 명령의 종료 상태 ($? 치환용). main.c에 정의 */
 extern int g_last_status;
 
+/* 쉘 프로세스 자신의 pid. 내장 명령어가 자식(파이프 안)에서 실행 중인지 구분할 때 쓴다. main.c에 정의 */
+#include <sys/types.h>
+extern pid_t g_shell_pid;
+
 /* 오류 출력 (F21). main.c에 정의
  *   shell_perror("cd")      → "MiniShell: cd: No such file or directory"  (errno 기반)
  *   shell_error("syntax error near '%s'", tok) → "MiniShell: syntax error near '|'" */
