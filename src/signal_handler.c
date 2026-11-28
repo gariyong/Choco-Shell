@@ -8,7 +8,10 @@
 #include "signal_handler.h"
 #include "jobs.h"
 
-/* Ctrl+C: 전경 자식은 기본 동작으로 종료되고, 쉘은 줄만 바꾸고 계속 실행된다. */
+int job_control = 0;
+
+/* 프롬프트에서 Ctrl+C: 쉘은 줄만 바꾸고 계속 실행된다.
+ * 명령 실행 중에는 터미널이 그 작업의 프로세스 그룹에 있으므로 Ctrl+C는 작업에만 간다. */
 static void on_sigint(int sig)
 {
     (void)sig;
@@ -40,10 +43,13 @@ void init_signals(void)
     sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
     sigaction(SIGCHLD, &sa, NULL);
 
+    /* 쉘 자신은 Ctrl+Z로 멈추지 않는다. SIGTTOU를 무시해야 쉘이 터미널을 다시 가져올 수 있다(tcsetpgrp). */
     signal(SIGQUIT, SIG_IGN);
-    /* 작업 제어(fg/bg, F12)를 하지 않으므로 Ctrl+Z로 쉘과 전경 명령이 멈추지 않게 무시한다.
-     * SIG_IGN은 exec 뒤에도 유지되므로 자식도 Ctrl+Z에 멈추지 않는다. */
     signal(SIGTSTP, SIG_IGN);
+    signal(SIGTTIN, SIG_IGN);
+    signal(SIGTTOU, SIG_IGN);
+
+    job_control = isatty(STDIN_FILENO);
 }
 
 void reset_signals(void)
@@ -53,6 +59,9 @@ void reset_signals(void)
     signal(SIGINT, SIG_DFL);
     signal(SIGQUIT, SIG_DFL);
     signal(SIGCHLD, SIG_DFL);
+    signal(SIGTSTP, SIG_DFL);
+    signal(SIGTTIN, SIG_DFL);
+    signal(SIGTTOU, SIG_DFL);
     /* 부모가 fork 전에 막아 둔 SIGCHLD를 푼다 (시그널 마스크는 exec 뒤에도 유지됨) */
     sigemptyset(&set);
     sigaddset(&set, SIGCHLD);

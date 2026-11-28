@@ -23,17 +23,17 @@ pid_t spawn_command(Pipeline *p, int pipes[][2], int index, pid_t pgid)
         shell_perror("fork");
         return -1;
     }
+    /* 작업마다 프로세스 그룹을 따로 둔다. 터미널은 전경 그룹에만 Ctrl+C, Ctrl+Z를 보내므로
+     * 후경 작업과 쉘은 영향을 받지 않는다. 부모와 자식 중 누가 먼저 실행될지 모르므로 양쪽에서 정한다. */
     if (pid > 0) {
-        /* 백그라운드 작업은 별도 프로세스 그룹에 두어 터미널의 Ctrl+C가 닿지 않게 한다.
-         * 부모와 자식 중 누가 먼저 실행될지 모르므로 양쪽에서 setpgid를 호출한다. */
-        if (p->background)
-            setpgid(pid, pgid ? pgid : pid);
+        setpgid(pid, pgid ? pgid : pid);
         return pid;
     }
 
     /* 자식 */
-    if (p->background)
-        setpgid(0, pgid);
+    setpgid(0, pgid);
+    if (job_control && !p->background)   /* SIGTTOU를 기본값으로 되돌리기 전에 해야 멈추지 않는다 */
+        tcsetpgrp(STDIN_FILENO, getpgrp());
     reset_signals();
     if (connect_pipes(pipes, index, p->command_count) < 0)   /* [C] */
         _exit(1);
@@ -52,22 +52,34 @@ pid_t spawn_command(Pipeline *p, int pipes[][2], int index, pid_t pgid)
     _exit(err == ENOENT ? 127 : 126);
 }
 
-int wait_children(pid_t *pids, int count)
+int wait_children(pid_t pgid, pid_t last, int *stopped)
 {
-    int status = 0;
+    int   status = 0;
+    int   interrupted = 0;
+    int   st;
+    pid_t r;
 
-    for (int i = 0; i < count; i++) {
-        int   st;
-        pid_t r;
-
-        do
-            r = waitpid(pids[i], &st, 0);
-        while (r < 0 && errno == EINTR);
-        if (r < 0) {
-            shell_perror("waitpid");
+    *stopped = 0;
+    if (job_control)
+        tcsetpgrp(STDIN_FILENO, pgid);
+    /* 그룹의 프로세스가 모두 회수되면(ECHILD) 끝난다 */
+    while ((r = waitpid(-pgid, &st, WUNTRACED)) > 0 || (r < 0 && errno == EINTR)) {
+        if (r < 0)
             continue;
+        if (WIFSTOPPED(st)) {   /* Ctrl+Z: 나머지 프로세스도 같은 그룹이라 함께 멈춘다 */
+            *stopped = 1;
+            status = 128 + WSTOPSIG(st);
+            break;
         }
-        status = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+        if (WIFSIGNALED(st) && WTERMSIG(st) == SIGINT)
+            interrupted = 1;
+        if (last == 0 || r == last)
+            status = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+    }
+    if (job_control) {
+        tcsetpgrp(STDIN_FILENO, getpgrp());   /* 쉘이 터미널을 다시 가져온다 */
+        if (interrupted)
+            write(STDOUT_FILENO, "\n", 1);    /* ^C 뒤 줄바꿈 (이때 쉘은 SIGINT를 받지 않는다) */
     }
     return status;
 }

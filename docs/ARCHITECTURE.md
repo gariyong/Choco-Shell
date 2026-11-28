@@ -65,7 +65,7 @@ typedef struct {
 | `int is_builtin(Command *cmd)` | A | B가 "fork할지" 판단하려면 실행 전에 알아야 함 |
 | `pid_t spawn_command(...)`, `int wait_children(...)` | B | fork·waitpid를 process.c로 모음 |
 | `void reset_signals(void)` | B | 자식에서 시그널 기본값 복원 |
-| `int add_job(pid_t pid, Pipeline *p)` | B | 백그라운드 작업 등록 |
+| `int add_job(pid_t pgid, Pipeline *p, JobState state)` | B | 작업 등록 (후경 실행, Ctrl+Z로 정지). 자세한 내용은 `docs/dev-B.md` |
 | `void load_history(void)`, `void save_history(void)` | C | 기록 파일 저장 (`atexit`로 종료 시 자동 저장) |
 
 ## 3. 모듈 간 작동 순서
@@ -96,7 +96,7 @@ close_pipes(pipes, n)                     [C]  부모는 모든 파이프를 닫
 background ? add_job() : wait_children()  [B]  waitpid()
 ```
 
-**fork()와 waitpid()는 B(process.c)에서만 호출한다.** C는 파이프·입출력 연결 함수만 제공한다.
+**fork()와 waitpid()는 B(process.c, 작업 회수는 jobs.c)에서만 호출한다.** C는 파이프·입출력 연결 함수만 제공한다.
 
 ### 단독 내장 명령어
 `cd /tmp`, `export A=1`처럼 파이프 없이 쓰인 내장 명령어는 **fork하지 않고 쉘에서 직접** `execute_builtin()`을 호출한다.

@@ -4,6 +4,9 @@
 
 #include <signal.h>
 
+/* 표준 입력이 터미널이면 1: 전경 작업에 터미널을 넘긴다(tcsetpgrp). init_signals()가 정한다. */
+extern int job_control;
+
 /* 쉘 시작 시 호출: SIGINT(Ctrl+C)에 쉘이 죽지 않게, SIGCHLD로 좀비 회수 (sigaction, lecture8) */
 void init_signals(void);
 
