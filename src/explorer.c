@@ -35,6 +35,11 @@ static struct termios saved;
 static int raw_active;
 static void on_stop(int s) { quit = s; }
 static void on_resize(int s) { (void)s; resized = 1; }
+/* signal()은 Solaris(System V)에서 한 번 불리면 기본 동작으로 돌아가서 두 번째 창 크기 변경부터 무시된다.
+ * sigaction은 어느 시스템에서나 핸들러가 계속 남는다. SA_RESTART를 빼야 poll()이 바로 깨어난다. */
+static void catch_signal(int sig, void (*handler)(int)) {
+    struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler=handler; sigemptyset(&sa.sa_mask); sigaction(sig,&sa,NULL);
+}
 static void restore(void) {
     if (raw_active) { tcsetattr(0,TCSANOW,&saved); fputs(ESC "[0m" ESC "[?25h" ESC "[?1049l",stdout); fflush(stdout); raw_active=0; }
 }
@@ -201,7 +206,7 @@ int explorer_start(void){
     if(MB_CUR_MAX==1 && !setlocale(LC_CTYPE,"C.UTF-8")) (void)setlocale(LC_CTYPE,"en_US.UTF-8");
     struct termios raw=saved;raw.c_iflag&=~(BRKINT|ICRNL|INPCK|ISTRIP|IXON);raw.c_oflag&=~OPOST;raw.c_cflag|=CS8;raw.c_lflag&=~(ECHO|ICANON|IEXTEN|ISIG);raw.c_cc[VMIN]=1;raw.c_cc[VTIME]=0;
     if(tcsetattr(0,TCSANOW,&raw)<0){kill(child,SIGHUP);close(master);close(channel[0]);waitpid(child,NULL,0);return 125;}
-    raw_active=1;atexit(restore);signal(SIGTERM,on_stop);signal(SIGHUP,on_stop);signal(SIGINT,on_stop);signal(SIGWINCH,on_resize);signal(SIGPIPE,SIG_IGN);
+    raw_active=1;atexit(restore);catch_signal(SIGTERM,on_stop);catch_signal(SIGHUP,on_stop);catch_signal(SIGINT,on_stop);catch_signal(SIGWINCH,on_resize);signal(SIGPIPE,SIG_IGN);
     fputs(ESC "[?1049h" ESC "[2J",stdout);fflush(stdout);if(!getcwd(cwd,sizeof cwd))cwd[0]=0;scan();draw();
     char incoming[PATH_MAX];size_t used=0;int status=0,exited=0;
     for(;;){
