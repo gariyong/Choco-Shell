@@ -60,9 +60,11 @@ const char *builtin_name(int i)
     if (i >= 0 && i < NBUILTINS)
         return builtins[i].name;
     if (i == NBUILTINS)
-        return "fg";                       /* fg, bg는 B의 executor가 처리하지만 완성 후보에는 넣는다 */
+        return "fg";                       /* fg, bg, why는 B의 executor가 처리하지만 완성 후보에는 넣는다 */
     if (i == NBUILTINS + 1)
         return "bg";
+    if (i == NBUILTINS + 2)
+        return "why";
     return NULL;
 }
 
@@ -193,9 +195,10 @@ static int builtin_help(char **argv)
     printf("%s 내장 명령어\n", SHELL_NAME);
     for (int i = 0; i < NBUILTINS; i++)
         printf("  %s\n", builtins[i].usage);
-    /* fg, bg는 B의 executor가 직접 처리하므로 표에는 없고 도움말에만 보여 준다 */
+    /* fg, bg, why는 B의 executor가 직접 처리하므로 표에는 없고 도움말에만 보여 준다 */
     printf("  fg [%%n]       작업을 전경으로 (Ctrl+Z로 멈춘 작업 재개)\n");
     printf("  bg [%%n]       멈춘 작업을 백그라운드에서 재개\n");
+    printf("  why [코드]    종료 코드의 뜻 설명 (생략하면 직전 명령의 $?)\n");
     printf("연산자: |  <  >  >>  2>  &   이어 쓰기: ;  &&  ||\n");
     printf("와일드카드: *  ?  [abc]   (예: ls *.txt)\n");
     printf("따옴표: '...' (그대로)  \"...\" ($VAR 치환)   변수: $HOME $? ~\n");
