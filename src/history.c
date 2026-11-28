@@ -1,4 +1,4 @@
-/* history.c - [C] 명령어 기록 (F18) */
+/* history.c - 실행 기록 [C] (F18) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,27 +11,24 @@
 static char *history[HISTORY_MAX];
 static int   history_count;
 
-void history_init(void)
+void add_history(const char *line)
 {
-    /* TODO(C): getenv("HOME") + "/" HISTORY_FILE 을 open(O_RDONLY) → read → 줄 단위로 history_add */
-    (void)history; (void)history_count;
+    /* TODO(C): 빈 줄은 건너뛰고 strdup해서 저장. 가득 차면 가장 오래된 것 free 후 당기기 */
+    (void)line; (void)history; (void)history_count;
 }
 
-void history_add(const char *line)
+void print_history(void)
 {
-    /* TODO(C): 빈 줄은 건너뛰고 strdup해서 저장, 가득 차면 가장 오래된 것 free 후 앞으로 당기기 */
-    (void)line;
+    /* TODO(C): printf("%5d  %s\n", i + 1, history[i]) */
+    printf("history: not implemented yet\n");
 }
 
-int builtin_history(char **argv)
+void load_history(void)
 {
-    /* TODO(C): "%5d  %s\n" 형식 출력 */
-    (void)argv;
-    shell_error("history: not implemented yet");
-    return 1;
+    /* TODO(C): $HOME/.minishell_history 를 open(O_RDONLY) → read → 줄마다 add_history */
 }
 
-void history_save(void)
+void save_history(void)
 {
     /* TODO(C): open(O_WRONLY|O_CREAT|O_TRUNC, 0600) → 한 줄씩 write → close */
 }

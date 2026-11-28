@@ -1,22 +1,19 @@
-/* builtin.h - [A] 내장 명령어 (F04, F05) */
+/* builtin.h - 내장 명령어 함수 선언 [A] (F04, F05) */
 #ifndef BUILTIN_H
 #define BUILTIN_H
 
-#include "command.h"
+#include "shell.h"
 
-/* argv[0]이 내장 명령어(cd, pwd, exit, help, env, export, unset, history, jobs, fg, bg)이면 1 */
-int is_builtin(const command_t *cmd);
+/* cmd->argv[0]이 내장 명령어이면 1, 아니면 0 (B의 executor가 분기에 사용) */
+int is_builtin(Command *cmd);
 
 /*
- * 내장 명령어를 실행하고 종료 상태(0 = 성공)를 반환한다.
+ * 내장 명령어를 실행하고 종료 상태를 반환한다. (0 = 성공)
+ * cd, pwd, exit, help, env, export, unset, history[C], jobs[B]
  *
- * 호출하는 쪽(B의 executor)이 지켜야 할 것:
- *   - 파이프 없이 단독으로 쓰인 내장 명령어는 fork하지 않고 쉘 프로세스에서 직접 실행한다.
- *     (cd, export 같은 명령은 쉘 자신의 상태를 바꿔야 하기 때문)
- *     리다이렉션이 있으면 dup()으로 표준 입출력을 저장 → apply_redirections() →
- *     run_builtin() → dup2()로 복원.
- *   - 파이프 안의 내장 명령어(예: "help | grep cd")는 자식 프로세스에서 실행하고 exit한다.
+ * B가 지킬 것: 파이프 없이 단독으로 쓰인 내장 명령어는 fork하지 않고
+ * 쉘(부모)에서 직접 호출한다. (cd, export는 쉘 자신의 상태를 바꿔야 하므로)
  */
-int run_builtin(command_t *cmd);
+int execute_builtin(Command *cmd);
 
 #endif

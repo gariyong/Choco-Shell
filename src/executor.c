@@ -1,45 +1,39 @@
-/* executor.c - [B] 프로세스 실행 (F06, F07, F08) */
+/* executor.c - 명령어 실행 [B] (F06~F08) */
 #include <stdio.h>
-#include <stdlib.h>
 #include <unistd.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 
 #include "shell.h"
 #include "executor.h"
+#include "process.h"
 #include "builtin.h"
 #include "redirect.h"
-#include "signals.h"
+#include "pipeline.h"
 #include "jobs.h"
 
-int execute_pipeline(pipeline_t *pl)
+int execute_pipeline(Pipeline *p)
 {
-    /* 단독 내장 명령어는 fork 없이 쉘에서 실행 (cd, export, exit가 쉘 상태를 바꿔야 하므로) */
-    if (pl->ncmds == 1 && is_builtin(&pl->cmds[0])) {
-        /* TODO(B/C): 리다이렉션이 있으면 dup()으로 0/1/2 저장 → apply_redirections()
-         *            → run_builtin() → dup2()로 복원 */
-        return run_builtin(&pl->cmds[0]);
+    /* 단독 내장 명령어: fork 없이 쉘에서 직접 실행 (cd, export가 쉘 상태를 바꿔야 하므로) */
+    if (p->command_count == 1 && is_builtin(&p->commands[0])) {
+        /* TODO(B): 리다이렉션이 있으면(pwd > out.txt)
+         *   saved = dup(STDOUT_FILENO) 등으로 저장 → apply_redirection() [C]
+         *   → execute_builtin() → dup2(saved, STDOUT_FILENO)로 복원 */
+        return execute_builtin(&p->commands[0]);
     }
 
     /*
-     * TODO(B, F06~F08)
-     *   int pipes[MAX_CMDS - 1][2];
-     *   pid_t pids[MAX_CMDS];
-     *   create_pipes(pipes, pl->ncmds);                       [C]
-     *   for i in 0..ncmds-1:
-     *       pids[i] = fork();
-     *       if (pids[i] == 0) {                               자식
-     *           signals_reset_child();                        [B]
-     *           connect_pipes(pipes, pl->ncmds, i);           [C]
-     *           if (apply_redirections(&pl->cmds[i]) < 0) _exit(1);   [C]
-     *           if (is_builtin(...)) _exit(run_builtin(...));
-     *           execvp(argv[0], argv);
-     *           shell_perror(argv[0]); _exit(127);            exec 실패
-     *       }
-     *   close_pipes(pipes, pl->ncmds);                        [C]
-     *   if (pl->background) { jobs_add(...); printf("[%d] %d\n", ...); return 0; }
-     *   else waitpid()로 모두 기다리고 마지막 명령의 상태를 WEXITSTATUS로 반환
+     * TODO(B)
+     *   int   pipes[MAX_COMMANDS - 1][2];
+     *   pid_t pids[MAX_COMMANDS];
+     *
+     *   if (setup_pipes(p, pipes) < 0) return 1;                [C] fork 이전
+     *   for (i = 0; i < p->command_count; i++)
+     *       pids[i] = spawn_command(p, pipes, i);                [B] process.c
+     *   close_pipes(pipes, p->command_count);                    [C]
+     *
+     *   if (p->background) { add_job(pids[n-1], p); printf("[%d] %d\n", ...); return 0; }
+     *   return wait_children(pids, p->command_count);            [B]
      */
-    shell_error("%s: external commands not implemented yet", pl->cmds[0].argv[0]);
+    shell_error("%s: external commands not implemented yet", p->commands[0].argv[0]);
     return 127;
 }

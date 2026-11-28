@@ -1,39 +1,46 @@
-# Choco Shell Makefile
-#   make         빌드 (./chocoshell 생성)
-#   make run     빌드 후 실행
-#   make debug   파싱 결과를 출력하며 실행 (CHOCO_DEBUG=1)
-#   make clean   빌드 결과 삭제
+# MiniShell Makefile (UNIX/Linux, macOS)
+#   make              빌드 → ./minishell
+#   make run          실행
+#   make debug        파싱 결과를 출력하며 실행 (MINISHELL_DEBUG=1)
+#   make test         파서 단위 테스트 + 쉘 통합 테스트
+#   make clean        빌드 결과 삭제
 
-CC      := gcc
-CFLAGS  := -Wall -Wextra -g -std=gnu11 -Iinclude
-TARGET  := chocoshell
+CC      ?= gcc
+CFLAGS  := -Wall -Wextra -g -std=c11 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -Iinclude
+TARGET  := minishell
 
-SRC_DIR := src
-OBJ_DIR := build
-SRCS    := $(wildcard $(SRC_DIR)/*.c)
-OBJS    := $(SRCS:$(SRC_DIR)/%.c=$(OBJ_DIR)/%.o)
+SRCS    := $(wildcard src/*.c)
+OBJS    := $(SRCS:src/%.c=build/%.o)
 DEPS    := $(OBJS:.o=.d)
 
-.PHONY: all run debug clean
+.PHONY: all run debug test clean
 
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $^
 
-$(OBJ_DIR)/%.o: $(SRC_DIR)/%.c | $(OBJ_DIR)
+build/%.o: src/%.c | build
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(OBJ_DIR):
-	mkdir -p $@
+build:
+	mkdir -p build
+
+# 파서 단위 테스트는 parser.c만 링크한다 (main.c 없이)
+build/test_parser: tests/test_parser.c build/parser.o
+	$(CC) $(CFLAGS) -o $@ $^
 
 run: $(TARGET)
 	./$(TARGET)
 
 debug: $(TARGET)
-	CHOCO_DEBUG=1 ./$(TARGET)
+	MINISHELL_DEBUG=1 ./$(TARGET)
+
+test: $(TARGET) build/test_parser
+	-./build/test_parser
+	-sh tests/test_all.sh
 
 clean:
-	rm -rf $(OBJ_DIR) $(TARGET)
+	rm -rf build $(TARGET)
 
 -include $(DEPS)

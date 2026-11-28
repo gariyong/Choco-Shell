@@ -1,0 +1,7 @@
+# Windows에서 받아도 유닉스 줄바꿈(LF)을 유지한다. CRLF면 sh 스크립트가 실행되지 않는다.
+* text=auto eol=lf
+*.sh text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+Makefile text eol=lf
+*.pdf binary
