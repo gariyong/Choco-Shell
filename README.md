@@ -41,6 +41,7 @@ make clean
 | `tests/test_all.sh` | 통합 테스트 | 공통 |
 | `docs/ARCHITECTURE.md` | 구조체, 공통 함수, 모듈 간 작동 순서 | 공통 |
 | `docs/dev-A.md` | 개발자 A 세부 명세와 체크리스트 | A |
+| `docs/dev-B.md` | 개발자 B 세부 명세와 체크리스트 | B |
 
 ## 협업 규칙
 

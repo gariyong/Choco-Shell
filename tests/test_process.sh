@@ -97,7 +97,43 @@ report('전경 실행 중에도 끝난 백그라운드 작업 즉시 회수, 좀
 report('Ctrl+C 후 쉘 유지 (F09)', alive)
 report('Ctrl+C는 전경 명령만 종료, 백그라운드 작업은 유지 (F09)',
        'sleep 50' not in left and 'sleep 100' in left and 'Running  sleep 100' in out)
-print('OUT ' + out.replace('\r', '').replace('\n', '|'))
+out1 = out
+
+# 작업 제어 (F12): 새 쉘에서 Ctrl+Z → jobs → bg → fg → Ctrl+C, 그리고 전경 cat의 터미널 입력
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], [sys.argv[1]])
+def state_of(cmd):
+    return [s for s, c in children_of(pid) if c == cmd]
+
+out = read_for(0.3)
+os.write(fd, b'sleep 50\n'); out += read_for(0.5)
+os.write(fd, b'\x1a'); out += read_for(0.5)
+stopped = state_of('sleep 50')
+os.write(fd, b'jobs\n'); out += read_for(0.3)
+listed = '[1] Stopped  sleep 50' in out
+os.write(fd, b'bg\n'); out += read_for(0.5)
+resumed = state_of('sleep 50')
+os.write(fd, b'fg %1\n'); out += read_for(0.5)
+os.write(fd, b'\x03'); out += read_for(0.5)
+after_fg = state_of('sleep 50')
+mark = len(out)
+os.write(fd, b'jobs\n'); out += read_for(0.3)
+os.write(fd, b'cat\n'); out += read_for(0.3)
+os.write(fd, b'hello\n'); out += read_for(0.3)
+os.write(fd, b'\x04'); out += read_for(0.3)
+cat_ok = out.count('hello') >= 2 and 'Stopped  cat' not in out
+alive = os.waitpid(pid, os.WNOHANG) == (0, 0)
+os.kill(pid, signal.SIGKILL)
+os.waitpid(pid, 0)
+
+report('Ctrl+Z로 전경 작업 정지, jobs에 Stopped 표시 (F12)',
+       stopped == ['T'] and 'Stopped  sleep 50' in out and listed)
+report('bg로 정지된 작업을 백그라운드에서 재개 (F12)', resumed == ['S'] and '[1] sleep 50 &' in out)
+report('fg %1로 전경 복귀 후 Ctrl+C로 종료, 목록에서 제거 (F12)',
+       after_fg == [] and 'sleep 50' not in out[mark:] and alive)
+report('전경 명령이 터미널 입력을 읽음 (tcsetpgrp, F12)', cat_ok)
+print('OUT ' + (out1 + ' || ' + out).replace('\r', '').replace('\n', '|'))
 EOF
 )
 py_detail=$(echo "$py_out" | sed -n 's/^OUT //p')

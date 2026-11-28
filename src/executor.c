@@ -1,5 +1,7 @@
 /* executor.c - 명령어 실행 [B] (F06~F08) */
+#include <signal.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
 
@@ -42,14 +44,21 @@ static int run_builtin_here(Command *cmd)
 int execute_pipeline(Pipeline *p)
 {
     int      pipes[MAX_COMMANDS - 1][2];
-    pid_t    pids[MAX_COMMANDS];
-    pid_t    pgid = 0;
-    int      n = 0;
+    pid_t    pgid = 0, last = 0;
+    int      n = 0, status, stopped;
     sigset_t old;
+    Command *first = &p->commands[0];
 
-    /* 단독 내장 명령어: fork 없이 쉘에서 직접 실행 (cd, export가 쉘 상태를 바꿔야 하므로) */
-    if (p->command_count == 1 && !p->background && is_builtin(&p->commands[0]))
-        return run_builtin_here(&p->commands[0]);
+    if (p->command_count == 1 && !p->background && first->argv[0]) {
+        /* fg, bg는 쉘의 작업 목록을 다루므로 여기서 처리한다 (A의 내장 명령어 표에는 없음) */
+        if (strcmp(first->argv[0], "fg") == 0)
+            return fg_job(first->argv);
+        if (strcmp(first->argv[0], "bg") == 0)
+            return bg_job(first->argv);
+        /* 단독 내장 명령어: fork 없이 쉘에서 직접 실행 (cd, export가 쉘 상태를 바꿔야 하므로) */
+        if (is_builtin(first))
+            return run_builtin_here(first);
+    }
 
     if (setup_pipes(p, pipes) < 0)   /* [C] fork 이전 */
         return 1;
@@ -57,26 +66,43 @@ int execute_pipeline(Pipeline *p)
     fflush(NULL);          /* 출력 버퍼가 자식에게 복사되어 두 번 출력되는 것을 막는다 */
     block_sigchld(&old);   /* add_job 전에 작업이 끝나 회수를 놓치지 않게 한다 */
     for (; n < p->command_count; n++) {
-        pids[n] = spawn_command(p, pipes, n, pgid);
-        if (pids[n] < 0)
+        pid_t pid = spawn_command(p, pipes, n, pgid);
+        if (pid < 0)
             break;
-        if (p->background && pgid == 0)
-            pgid = pids[n];
+        last = pid;
+        if (pgid == 0)
+            pgid = pid;    /* 첫 명령이 작업의 프로세스 그룹 리더 */
     }
     close_pipes(pipes, p->command_count);   /* [C] */
 
-    if (p->background && n > 0) {
-        int id = add_job(pgid, p);
+    if (n == 0) {
+        sigprocmask(SIG_SETMASK, &old, NULL);
+        return 1;
+    }
+    if (p->background) {
+        int id = add_job(pgid, p, JOB_RUNNING);
         sigprocmask(SIG_SETMASK, &old, NULL);
         if (id > 0) {
             printf("[%d] %d\n", id, (int)pgid);
             return 0;
         }
-        /* shortcut: 작업 목록이 가득 차면 끝날 때까지 기다린다(Ctrl+C는 닿지 않음), 필요하면 MAX_JOBS를 늘린다 */
-        shell_error("too many jobs (max %d), waiting", MAX_JOBS);
+        /* shortcut: 작업 목록이 가득 차면 전경으로 실행한다, 필요하면 MAX_JOBS를 늘린다 */
+        shell_error("too many jobs (max %d), running in foreground", MAX_JOBS);
     } else {
         sigprocmask(SIG_SETMASK, &old, NULL);
     }
-    int status = wait_children(pids, n);   /* fork가 중간에 실패해도 이미 만든 자식은 회수 */
+
+    for (;;) {
+        status = wait_children(pgid, n == p->command_count ? last : 0, &stopped);
+        if (!stopped)
+            break;
+        block_sigchld(&old);   /* Ctrl+Z로 멈춤: 작업 목록에 Stopped로 등록 */
+        int id = add_job(pgid, p, JOB_STOPPED);
+        sigprocmask(SIG_SETMASK, &old, NULL);
+        if (id > 0)
+            break;
+        shell_error("too many jobs (max %d), continuing", MAX_JOBS);
+        kill(-pgid, SIGCONT);
+    }
     return n < p->command_count ? 1 : status;
 }
