@@ -4,7 +4,7 @@
 
 #include <stddef.h>
 
-/* "Choco-Shell $ " 형식으로 출력한다. */
+/* 탐색 패널 안이면 "chocoShell $ ", 아니면 "chocoShell:/현재/경로$ " 형식으로 출력한다. */
 void print_prompt(void);
 
 /* 한 줄을 읽어 끝의 '\n'을 지운다. 0 = 성공, -1 = EOF(Ctrl+D)/오류 (fgets, lecture4) */

@@ -46,6 +46,7 @@ static void restore(void) {
 static int write_all(int fd,const void *ptr,size_t len) {
     const char *p=ptr; while(len) { ssize_t n=write(fd,p,len); if(n<0 && errno==EINTR) continue; if(n<=0) return -1; p+=n; len-=(size_t)n; } return 0;
 }
+int explorer_active(void) { return notify_fd >= 0; }
 void explorer_refresh(void) {
     if(notify_fd<0) return;
     char path[PATH_MAX]; if(!getcwd(path,sizeof path)) path[0]=0;
