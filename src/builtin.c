@@ -1,4 +1,6 @@
 /* builtin.c - 내장 명령어 [A] (F04, F05) */
+#include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +12,10 @@
 #include "history.h"
 
 extern char **environ; /* 환경 변수 목록 (lecture6) */
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
 
 static int builtin_cd(char **argv);
 static int builtin_pwd(char **argv);
@@ -57,31 +63,103 @@ int is_builtin(Command *cmd)
 int execute_builtin(Command *cmd)
 {
     int i = find_builtin(cmd->argv[0]);
-    return i >= 0 ? builtins[i].func(cmd->argv) : 1;
+    int status = i >= 0 ? builtins[i].func(cmd->argv) : 1;
+
+    /* 표준 출력 버퍼를 비운다. B가 dup2()로 stdout을 되돌리거나
+     * 자식에서 _exit()하기 전에 비워야 출력이 사라지거나 엉뚱한 곳으로 가지 않는다. (lecture4) */
+    fflush(stdout);
+    return status;
 }
 
 /* ---------- F04 ---------- */
 
+/* cd [dir] : 인자가 없으면 $HOME, "-" 이면 $OLDPWD 로 이동 (chdir: lecture3) */
 static int builtin_cd(char **argv)
 {
-    /* TODO(A): 인자 없으면 getenv("HOME"), chdir() 실패 시 shell_perror("cd") */
-    (void)argv;
-    shell_error("cd: not implemented yet");
-    return 1;
+    char        oldcwd[PATH_MAX];
+    char        newcwd[PATH_MAX];
+    const char *dir = argv[1];
+
+    if (argv[1] != NULL && argv[2] != NULL) {
+        shell_error("cd: too many arguments");
+        return 1;
+    }
+    if (dir == NULL) {
+        dir = getenv("HOME");
+        if (dir == NULL) {
+            shell_error("cd: HOME not set");
+            return 1;
+        }
+    } else if (strcmp(dir, "-") == 0) {
+        dir = getenv("OLDPWD");
+        if (dir == NULL) {
+            shell_error("cd: OLDPWD not set");
+            return 1;
+        }
+        printf("%s\n", dir);
+    }
+
+    if (getcwd(oldcwd, sizeof(oldcwd)) == NULL)
+        oldcwd[0] = '\0';
+
+    if (chdir(dir) < 0) {
+        fprintf(stderr, "%s: cd: %s: %s\n", SHELL_NAME, dir, strerror(errno));
+        return 1;
+    }
+
+    /* 자식 프로세스(외부 명령)도 알 수 있도록 환경 변수 갱신 */
+    if (oldcwd[0] != '\0')
+        setenv("OLDPWD", oldcwd, 1);
+    if (getcwd(newcwd, sizeof(newcwd)) != NULL)
+        setenv("PWD", newcwd, 1);
+    return 0;
 }
 
+/* pwd : 현재 작업 디렉터리 출력 (getcwd: lecture3) */
 static int builtin_pwd(char **argv)
 {
-    /* TODO(A): getcwd()로 출력 */
+    char cwd[PATH_MAX];
+
     (void)argv;
-    shell_error("pwd: not implemented yet");
+    if (getcwd(cwd, sizeof(cwd)) == NULL) {
+        shell_perror("pwd");
+        return 1;
+    }
+    printf("%s\n", cwd);
+    return 0;
+}
+
+/* 문자열 전체가 정수이면 1 ("+3", "-1" 허용) */
+static int is_number(const char *s)
+{
+    if (*s == '+' || *s == '-')
+        s++;
+    if (*s == '\0')
+        return 0;
+    for (; *s; s++)
+        if (!isdigit((unsigned char)*s))
+            return 0;
     return 1;
 }
 
+/* exit [n] : 쉘 종료. exit()가 atexit(save_history)로 등록된 함수를 실행한다. (lecture6) */
 static int builtin_exit(char **argv)
 {
-    /* TODO(A): 인자가 숫자가 아니면 오류. exit()가 atexit(save_history)를 실행한다. */
-    exit(argv[1] ? atoi(argv[1]) : g_last_status);
+    int status = g_last_status;
+
+    if (argv[1] != NULL) {
+        if (!is_number(argv[1])) {
+            shell_error("exit: %s: numeric argument required", argv[1]);
+            status = 2;
+        } else if (argv[2] != NULL) {
+            shell_error("exit: too many arguments");
+            return 1;                      /* bash처럼 종료하지 않음 */
+        } else {
+            status = atoi(argv[1]) & 0xFF; /* 종료 상태는 0~255 */
+        }
+    }
+    fflush(stdout);
+    exit(status);
 }
 
 static int builtin_help(char **argv)
@@ -91,33 +169,79 @@ static int builtin_help(char **argv)
     for (int i = 0; i < NBUILTINS; i++)
         printf("  %s\n", builtins[i].usage);
     printf("연산자: |  <  >  >>  2>  &\n");
+    printf("따옴표: '...' (그대로)  \"...\" ($VAR 치환)   변수: $HOME $? ~\n");
     return 0;
 }
 
 /* ---------- F05 ---------- */
 
+/* env : 환경 변수 목록 출력 (environ: lecture6) */
 static int builtin_env(char **argv)
 {
-    /* TODO(A): environ을 끝(NULL)까지 돌며 한 줄씩 출력 */
-    (void)argv; (void)environ;
-    shell_error("env: not implemented yet");
+    (void)argv;
+    for (char **e = environ; *e != NULL; e++)
+        printf("%s\n", *e);
+    return 0;
+}
+
+/* 환경 변수 이름 규칙: 영문자나 _로 시작, 이후 영문자·숫자·_ */
+static int is_valid_name(const char *s, size_t len)
+{
+    if (len == 0 || !(isalpha((unsigned char)s[0]) || s[0] == '_'))
+        return 0;
+    for (size_t i = 1; i < len; i++)
+        if (!(isalnum((unsigned char)s[i]) || s[i] == '_'))
+            return 0;
     return 1;
 }
 
+/* export K=V ... : 환경 변수 생성·수정 (setenv). 인자가 없으면 목록 출력 */
 static int builtin_export(char **argv)
 {
-    /* TODO(A): "K=V"를 '='로 나눠 setenv(K, V, 1) */
-    (void)argv;
-    shell_error("export: not implemented yet");
-    return 1;
+    int status = 0;
+
+    if (argv[1] == NULL)
+        return builtin_env(argv);
+
+    for (int i = 1; argv[i] != NULL; i++) {
+        char  *eq = strchr(argv[i], '=');
+        size_t namelen = eq ? (size_t)(eq - argv[i]) : strlen(argv[i]);
+
+        if (!is_valid_name(argv[i], namelen)) {
+            shell_error("export: '%s': not a valid identifier", argv[i]);
+            status = 1;
+            continue;
+        }
+        if (eq == NULL)
+            continue;                      /* "export K" : 값이 없으면 아무것도 안 함 */
+
+        *eq = '\0';                        /* "K=V" → 이름 "K", 값 "V" */
+        if (setenv(argv[i], eq + 1, 1) < 0) {
+            shell_perror("export");
+            status = 1;
+        }
+        *eq = '=';
+    }
+    return status;
 }
 
+/* unset K ... : 환경 변수 삭제 (unsetenv) */
 static int builtin_unset(char **argv)
 {
-    /* TODO(A): unsetenv(argv[1]) */
-    (void)argv;
-    shell_error("unset: not implemented yet");
-    return 1;
+    int status = 0;
+
+    for (int i = 1; argv[i] != NULL; i++) {
+        if (!is_valid_name(argv[i], strlen(argv[i]))) {
+            shell_error("unset: '%s': not a valid identifier", argv[i]);
+            status = 1;
+            continue;
+        }
+        if (unsetenv(argv[i]) < 0) {
+            shell_perror("unset");
+            status = 1;
+        }
+    }
+    return status;
 }
 
 /* ---------- 다른 담당자 기능 연결 ---------- */

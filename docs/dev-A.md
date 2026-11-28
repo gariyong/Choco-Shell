@@ -15,19 +15,19 @@
 
 | # | 작업 | 기능 ID | 위치 | 상태 |
 |---|---|---|---|---|
-| 1 | 쉘 실행 및 반복 입력 구조 | F02 | `main.c` `main()`, `prompt.c` `read_line()` | 뼈대 완료 (긴 줄 처리 TODO) |
-| 2 | 현재 경로를 포함한 프롬프트 `MiniShell:/home/user$ ` | F01 | `prompt.c` `print_prompt()` | TODO |
-| 3 | 명령어와 인자 분리 | F03 | `parser.c` `parse_line()` | 임시 구현(공백 분리만) |
-| 4 | 파이프·리다이렉션 연산자 분석 (`|`, `<`, `>`, `>>`, `2>`) | F03 | `parser.c` | TODO |
-| 5 | 백그라운드 기호 `&` 분석 | F03 | `parser.c` | TODO |
-| 6 | `cd` | F04 | `builtin.c` `builtin_cd()` | TODO |
-| 7 | `pwd` | F04 | `builtin.c` `builtin_pwd()` | TODO |
-| 8 | `exit` | F04 | `builtin.c` `builtin_exit()` | 동작 (`exit()` 호출, 숫자 검사 TODO) |
+| 1 | 쉘 실행 및 반복 입력 구조 | F02 | `main.c` `main()`, `prompt.c` `read_line()` | 완료 (긴 줄은 버리고 오류 출력) |
+| 2 | 현재 경로를 포함한 프롬프트 `MiniShell:/home/user$ ` | F01 | `prompt.c` `print_prompt()` | 완료 |
+| 3 | 명령어와 인자 분리 | F03 | `parser.c` `tokenize()`, `parse_item()` | 완료 |
+| 4 | 파이프·리다이렉션 연산자 분석 (`|`, `<`, `>`, `>>`, `2>`) | F03 | `parser.c` `parse_pipeline()`, `parse_redir()` | 완료 |
+| 5 | 백그라운드 기호 `&` 분석 | F03 | `parser.c` `parse_line()` | 완료 |
+| 6 | `cd` | F04 | `builtin.c` `builtin_cd()` | 완료 (`cd`, `cd -`, PWD/OLDPWD 갱신) |
+| 7 | `pwd` | F04 | `builtin.c` `builtin_pwd()` | 완료 |
+| 8 | `exit` | F04 | `builtin.c` `builtin_exit()` | 완료 (숫자 검사, 인자 개수 검사) |
 | 9 | `help` | F04 | `builtin.c` `builtin_help()` | 완료 |
-| 10 | `env`, `export`, `unset` | F05 | `builtin.c` | TODO |
-| 11 | 따옴표 및 변수 치환 (추가) | F20 | `parser.c` | TODO |
-| 12 | 잘못된 문법 검출 | F21 | `parser.c` | TODO |
-| 13 | 입력·파싱 단위 테스트 | F22 | `tests/test_parser.c` (`make test`) | 테스트 작성됨, 파서 구현 후 통과 |
+| 10 | `env`, `export`, `unset` | F05 | `builtin.c` | 완료 (이름 규칙 검사) |
+| 11 | 따옴표 및 변수 치환 (추가) | F20 | `parser.c` `tokenize()`, `expand_variable()` | 완료 (`'...'`, `"..."`, `$VAR`, `$?`, `~`) |
+| 12 | 잘못된 문법 검출 | F21 | `parser.c` `syntax_error()` | 완료 |
+| 13 | 입력·파싱 단위 테스트 | F22 | `tests/test_parser.c` | 완료 (81개 통과) |
 
 ## A-1. 쉘 인터페이스
 
@@ -91,3 +91,37 @@ MiniShell:/tmp$ exit
 ```
 
 위가 동작하고, `ls -l | grep txt > result.txt &` 같은 입력이 위 표대로 `Pipeline`에 담기면 완료.
+
+## 파서 설계 (발표용 요약)
+
+입력 한 줄을 **토크나이저 → LL(1) 재귀 하강 파서** 2단계로 분석한다.
+
+**1단계 토크나이저** `tokenize()`
+- 토큰 종류: `WORD`, `PIPE(|)`, `IN(<)`, `OUT(>)`, `APPEND(>>)`, `ERR(2>)`, `BG(&)`, `END`
+- 공백이나 따옴표 밖의 연산자에서 단어를 끊는다. `ls>out` → `ls`, `>`, `out`
+- `2>`는 단어의 시작일 때만 연산자 (`echo a2>x`는 인자 `a2`, 출력 `x`)
+- `'...'` 안은 그대로, `"..."` 안과 따옴표 밖은 `$VAR`, `$?` 치환, 단어 앞의 `~`는 `$HOME`
+- 치환 결과가 비어 있고 따옴표도 없으면 단어가 사라지고(`$UNDEF`), `""`는 빈 인자 하나
+
+**2단계 파서** (좌재귀 제거 후 반복으로 구현)
+```
+line     → pipeline bg_opt END        parse_line()
+pipeline → command ( '|' command )*   parse_pipeline()
+command  → item item*                 parse_command()
+item     → WORD | redir               parse_item()
+redir    → ( < | > | >> | 2> ) WORD   parse_redir()
+bg_opt   → & | ε
+```
+- **상속 속성**: 지금 채우는 `Command *cur`를 아래 함수로 넘긴다.
+- **합성 속성**: 반환값(0 / -1)과 `command_count`가 위로 올라온다.
+- 토큰 문자열은 `Command`로 소유권을 옮기고(`take_text`), 남은 토큰만 해제한다.
+
+**문법 오류** (메시지 출력 후 -1, 쉘은 계속 실행)
+
+| 입력 | 메시지 |
+|---|---|
+| `\| ls`, `ls \| \| wc` | `syntax error near unexpected token '\|'` |
+| `ls \|`, `ls >`, `cat <` | `syntax error near unexpected token 'newline'` |
+| `ls & pwd` | `syntax error near unexpected token 'pwd'` |
+| `echo 'abc` | `syntax error: unclosed quote` |
+| 인자 65개 이상, 명령 17개 이상 | `too many arguments` / `too many commands` |
