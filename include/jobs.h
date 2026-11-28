@@ -65,4 +65,8 @@ int  jobs_confirm_exit(void);
 /* exit가 아닌 명령을 실행하면 호출: 다음 exit에서 다시 경고한다 */
 void jobs_cancel_exit(void);
 
+/* 끝나지 않은 모든 작업의 프로세스 그룹에 SIGHUP(+SIGCONT)을 보낸다.
+ * 두 번째 exit와, 터미널이 닫혀 쉘이 SIGHUP을 받았을 때 쓴다. 시그널 핸들러에서 불러도 안전하다. */
+void jobs_hangup_all(void);
+
 #endif
