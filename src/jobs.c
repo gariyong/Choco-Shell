@@ -14,6 +14,7 @@
 #include "signal_handler.h"
 #include "jobs.h"
 #include "status.h"
+#include "explorer.h"
 
 static Job jobs[MAX_JOBS];
 static int tty_out = -1;   /* 표준 출력이 터미널이면 1 (add_job에서 한 번 확인) */
@@ -154,8 +155,12 @@ void notify_jobs(void)
         if (!shown && jobs_at_prompt && tty_out == 1)   /* 프롬프트 줄은 비우거나 다음 줄로 */
             m_str(&m, jobs_notify_hook ? "\r\x1b[K" : "\n");
         format_done(&m, &jobs[i], &now);
-        if (write(STDOUT_FILENO, m.b, m.n) < 0)
-            return;
+        /* 입력 중 비동기 알림은 일반 출력처럼 접고, 프롬프트 재출력은 기존 방식 유지. */
+        int editing = jobs_at_prompt && jobs_notify_hook;
+        if(editing) explorer_word_wrap(1);
+        ssize_t written = write(STDOUT_FILENO, m.b, m.n);
+        if(editing) explorer_word_wrap(0);
+        if(written < 0) return;
         jobs[i].notified = 1;
         shown = 1;
     }
