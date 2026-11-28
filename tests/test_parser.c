@@ -3,10 +3,10 @@
  *   make test_parser && ./build/test_parser
  *
  * parse_line()의 결과 구조체를 기대값과 비교한다.
- * 아직 구현하지 않은 기능의 테스트는 실패하는 것이 정상이며, 하나씩 통과시키는 것이 목표다.
  */
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "shell.h"
@@ -100,9 +100,145 @@ static void test_no_spaces(void)
     free_pipeline(&p);
 }
 
+static void test_multi_pipe(void)
+{
+    char line[] = "cat a.txt | sort | uniq -c | head -n 3";
+    Pipeline p;
+
+    printf("[multi pipe] %s\n", line);
+    CHECK(parse_line(line, &p) == 0);
+    CHECK(p.command_count == 4);
+    CHECK(STREQ(p.commands[2].argv[0], "uniq") && STREQ(p.commands[2].argv[1], "-c"));
+    CHECK(p.commands[3].argc == 3);
+    free_pipeline(&p);
+}
+
+static void test_redir_per_command(void)
+{
+    char line[] = "cat < in.txt | sort > out.txt";
+    Pipeline p;
+
+    printf("[redir per command] %s\n", line);
+    CHECK(parse_line(line, &p) == 0);
+    CHECK(STREQ(p.commands[0].input_file, "in.txt"));
+    CHECK(p.commands[0].output_file == NULL);
+    CHECK(p.commands[1].input_file == NULL);
+    CHECK(STREQ(p.commands[1].output_file, "out.txt"));
+    free_pipeline(&p);
+}
+
+static void test_redir_first_and_last_wins(void)
+{
+    char line[] = "> a.txt echo hi > b.txt";
+    Pipeline p;
+
+    printf("[redir first, last wins] %s\n", line);
+    CHECK(parse_line(line, &p) == 0);
+    CHECK(p.commands[0].argc == 2);
+    CHECK(STREQ(p.commands[0].argv[0], "echo"));
+    CHECK(STREQ(p.commands[0].output_file, "b.txt"));
+    free_pipeline(&p);
+}
+
+static void test_background_no_space(void)
+{
+    char line[] = "sleep 5&";
+    Pipeline p;
+
+    printf("[background no space] %s\n", line);
+    CHECK(parse_line(line, &p) == 0);
+    CHECK(p.background == 1);
+    CHECK(p.commands[0].argc == 2);
+    free_pipeline(&p);
+}
+
+static void test_stderr_vs_arg2(void)
+{
+    char line[] = "echo 2 a2>x 2>err.txt";
+    Pipeline p;
+
+    printf("[2> vs argument 2] %s\n", line);
+    CHECK(parse_line(line, &p) == 0);
+    CHECK(p.commands[0].argc == 3);              /* echo, 2, a2 */
+    CHECK(STREQ(p.commands[0].argv[1], "2"));
+    CHECK(STREQ(p.commands[0].argv[2], "a2"));
+    CHECK(STREQ(p.commands[0].output_file, "x"));
+    CHECK(STREQ(p.commands[0].error_file, "err.txt"));
+    free_pipeline(&p);
+}
+
+static void test_quotes(void)
+{
+    char line[] = "echo 'a | b' \"c > d\" e'f g'h \"\"";
+    Pipeline p;
+
+    printf("[quotes] %s\n", line);
+    CHECK(parse_line(line, &p) == 0);
+    CHECK(p.command_count == 1);
+    CHECK(p.commands[0].output_file == NULL);
+    CHECK(p.commands[0].argc == 5);
+    CHECK(STREQ(p.commands[0].argv[1], "a | b"));
+    CHECK(STREQ(p.commands[0].argv[2], "c > d"));
+    CHECK(STREQ(p.commands[0].argv[3], "ef gh"));
+    CHECK(STREQ(p.commands[0].argv[4], ""));    /* "" 는 빈 인자 하나 */
+    free_pipeline(&p);
+}
+
+static void test_variables(void)
+{
+    char line[] = "echo $MS_TEST \"[$MS_TEST]\" '$MS_TEST' $? $MS_NONE x$ ~/dir";
+    Pipeline p;
+
+    setenv("MS_TEST", "hello", 1);
+    setenv("HOME", "/home/test", 1);
+    unsetenv("MS_NONE");
+    g_last_status = 7;
+
+    printf("[variables] %s\n", line);
+    CHECK(parse_line(line, &p) == 0);
+    CHECK(p.commands[0].argc == 7);              /* $MS_NONE 은 사라진다 */
+    CHECK(STREQ(p.commands[0].argv[1], "hello"));
+    CHECK(STREQ(p.commands[0].argv[2], "[hello]"));
+    CHECK(STREQ(p.commands[0].argv[3], "$MS_TEST"));
+    CHECK(STREQ(p.commands[0].argv[4], "7"));
+    CHECK(STREQ(p.commands[0].argv[5], "x$"));
+    CHECK(STREQ(p.commands[0].argv[6], "/home/test/dir"));
+    free_pipeline(&p);
+    g_last_status = 0;
+}
+
+static void test_limits(void)
+{
+    char line[MAX_LINE];
+    Pipeline p;
+    int ret;
+
+    printf("[limits]\n");
+    strcpy(line, "echo");
+    for (int i = 0; i < MAX_ARGS; i++)
+        strcat(line, " a");                      /* 인자 MAX_ARGS + 1개 */
+    ret = parse_line(line, &p);
+    CHECK(ret == -1);
+
+    strcpy(line, "ls");
+    for (int i = 0; i < MAX_COMMANDS; i++)
+        strcat(line, " | ls");                   /* 명령 MAX_COMMANDS + 1개 */
+    ret = parse_line(line, &p);
+    CHECK(ret == -1);
+
+    strcpy(line, "ls");
+    for (int i = 0; i < MAX_COMMANDS - 1; i++)
+        strcat(line, " | ls");                   /* 정확히 MAX_COMMANDS개는 허용 */
+    ret = parse_line(line, &p);
+    CHECK(ret == 0 && p.command_count == MAX_COMMANDS);
+    if (ret == 0)
+        free_pipeline(&p);
+}
+
 static void test_syntax_errors(void)
 {
-    const char *bad[] = { "| ls", "ls |", "ls | | wc", "ls >", "cat <", "ls & pwd" };
+    const char *bad[] = { "| ls", "ls |", "ls | | wc", "ls >", "cat <", "ls & pwd",
+                          "&", "ls &&", "ls > | wc", "echo 'abc", "echo \"abc", "ls 2>" };
 
     printf("[syntax errors]\n");
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -127,6 +263,14 @@ int main(void)
     test_spec_example();
     test_redirections();
     test_no_spaces();
+    test_multi_pipe();
+    test_redir_per_command();
+    test_redir_first_and_last_wins();
+    test_background_no_space();
+    test_stderr_vs_arg2();
+    test_quotes();
+    test_variables();
+    test_limits();
     test_syntax_errors();
 
     printf("\nparser: %d passed, %d failed\n", passed, failed);
